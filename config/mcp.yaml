@@ -1,0 +1,16 @@
+runtime:
+  database: ../var/mcp.sqlite3
+tools:
+  - name: add
+    kind: mcp
+    description: 调用本地 MCP 示例服务进行加法计算
+    server_url: http://127.0.0.1:8001/mcp
+    tool_name: add
+    idempotent: true
+    input_schema:
+      type: object
+      properties:
+        a: {type: number}
+        b: {type: number}
+      required: [a, b]
+      additionalProperties: false

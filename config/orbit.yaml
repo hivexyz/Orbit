@@ -1,0 +1,54 @@
+runtime:
+  database: ../var/orbit.sqlite3
+  concurrency: 4
+  max_pending_tasks: 100
+  budget:
+    max_turns: 8
+    max_model_calls: 9
+    max_tool_calls: 16
+    max_recovery_attempts: 4
+    max_total_tokens: 100000
+  memory:
+    keep_recent: 5
+    max_context_tokens: 24576
+    observation_chars: 2048
+  recovery:
+    max_no_progress_turns: 4
+  task_timeout_seconds: 120
+
+# 开发默认仅监听本机；对外监听时必须使用 production.yaml 并设置认证凭据。
+auth:
+  enabled: false
+
+planner:
+  kind: rules
+  routes:
+    version_brief: [版本, version]
+    metric_brief: [指标, metric]
+
+tools:
+  - name: py_version
+    kind: cli
+    description: 查询 Python 运行版本
+    permission: readonly
+    idempotent: true
+    command: ["${PYTHON}", "--version"]
+    workdir: ..
+    timeout_seconds: 5
+  - name: metric_query
+    kind: cli
+    description: 读取公开模拟指标 CSV
+    permission: readonly
+    idempotent: true
+    command: ["${PYTHON}", examples/metrics_cli.py]
+    workdir: ..
+    arg_names: [path]
+    path_args: [path]
+    allowed_paths: [../examples/data]
+    denied_paths: [../.env]
+    input_schema:
+      type: object
+      properties:
+        path: {type: string, minLength: 1}
+      required: [path]
+      additionalProperties: false

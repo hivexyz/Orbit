@@ -1,0 +1,45 @@
+runtime:
+  database: /data/orbit.sqlite3
+  concurrency: 4
+  max_pending_tasks: 100
+  budget:
+    max_turns: 8
+    max_model_calls: 9
+    max_tool_calls: 16
+    max_recovery_attempts: 4
+    max_total_tokens: 100000
+  task_timeout_seconds: 120
+auth:
+  enabled: true
+  credentials:
+    - name: business-reader
+      token_env: ORBIT_READER_TOKEN
+      allowed_tools: [py_version, metric_query, metric_summary]
+      allow_writes: false
+# 要启用模型决策，把 kind 改为 openai，并设置 ORBIT_MODEL_API_KEY。
+planner:
+  kind: rules
+  base_url: https://api.openai.com/v1
+  model: gpt-4o-mini
+tools:
+  - name: py_version
+    kind: cli
+    description: 查询 Python 运行版本
+    command: ["${PYTHON}", "--version"]
+    workdir: ..
+    idempotent: true
+  - name: metric_query
+    kind: cli
+    description: 读取公开模拟指标 CSV
+    command: ["${PYTHON}", examples/metrics_cli.py]
+    workdir: ..
+    idempotent: true
+    arg_names: [path]
+    path_args: [path]
+    allowed_paths: [../examples/data]
+    input_schema:
+      type: object
+      properties:
+        path: {type: string, minLength: 1}
+      required: [path]
+      additionalProperties: false

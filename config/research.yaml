@@ -1,0 +1,40 @@
+# 长任务示例配置：模型凭据从部署环境注入，按业务容量调整预算。
+runtime:
+  database: ../var/research.sqlite3
+  concurrency: 2
+  task_timeout_seconds: 900
+  max_trace_events: 2000
+  budget:
+    max_turns: 40
+    max_model_calls: 48
+    max_tool_calls: 80
+    max_recovery_attempts: 8
+    max_total_tokens: 1000000
+  memory:
+    keep_recent: 5
+    max_context_tokens: 32768
+    observation_chars: 2048
+    max_evidence_entries: 128
+  recovery:
+    max_no_progress_turns: 6
+planner:
+  kind: openai
+  base_url: https://api.openai.com/v1
+  model: gpt-4o-mini
+  api_key_env: ORBIT_MODEL_API_KEY
+  max_output_tokens: 1500
+tools:
+  - name: add
+    kind: mcp
+    description: 本地 MCP 示例；真实调研需要替换为搜索与内容读取工具
+    server_url: http://127.0.0.1:8001/mcp
+    tool_name: add
+    idempotent: true
+    cache_ttl_seconds: 60
+    input_schema:
+      type: object
+      properties:
+        a: {type: number}
+        b: {type: number}
+      required: [a, b]
+      additionalProperties: false

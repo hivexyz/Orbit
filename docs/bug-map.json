@@ -1,0 +1,70 @@
+{
+  "BUG_MAP": [
+    {
+      "id": "B1",
+      "defect_type": "Logic Errors",
+      "scenario": "[defect-probing] 最后一次允许的工具调用成功后应仍允许模型返回最终汇总",
+      "description": "调用预算与最终汇总共用退出条件，成功工具结果被 STEP_LIMIT 覆盖",
+      "file_path": "src/orbit/agent/engine.py",
+      "target_func": "Agent.execute",
+      "bug_range": "line 152-176",
+      "evidence": "新增 Agent 在 context.step 达到 max_steps 时直接 break，不再请求 final 动作；max_steps=1 且首个工具成功即可确定复现",
+      "expect_outcome": "正确结果为保留工具成功结果并允许一次 final；当前返回 STEP_LIMIT；通过固定动作序列 tool→final 验证",
+      "severity": "P1",
+      "status": "confirmed",
+      "fixed": true,
+      "regression": {
+        "file": "tests/unit/agent/test_agent.py",
+        "test": "test_agent_preserves_success_at_last_tool_budget",
+        "before": "failed",
+        "after": "passed"
+      },
+      "status_reason": "实现过程中的历史缺陷，已修复；最终版本回归通过，不作为当前未解决问题。",
+      "original_file_path": "src/orbit/agent.py"
+    },
+    {
+      "id": "B2",
+      "defect_type": "Business Gaps",
+      "scenario": "[defect-probing] CLI 配置存在可缺省位置参数时必须拒绝可能造成参数错位的映射",
+      "description": "schema 允许前序位置参数缺省，执行时跳过该参数会把后序参数传到错误位置",
+      "file_path": "src/orbit/config/models.py",
+      "target_func": "ToolConfig.check_contract",
+      "bug_range": "line 62-70",
+      "evidence": "新增 CLI 配置只检查 arg_names 与 properties 一致；required 可缺少前序字段，CLITool.execute 会跳过缺失字段并继续追加后序值",
+      "expect_outcome": "位置参数必须全部必填或有显式映射机制；当前可通过配置并产生错位；通过有两个位置参数但只要求第二个的配置验证",
+      "severity": "P1",
+      "status": "confirmed",
+      "fixed": true,
+      "regression": {
+        "file": "tests/unit/config/test_config.py",
+        "test": "test_tool_config_requires_all_positional_arguments",
+        "before": "failed",
+        "after": "passed"
+      },
+      "status_reason": "实现过程中的历史缺陷，已修复；最终版本回归通过，不作为当前未解决问题。",
+      "original_file_path": "src/orbit/config.py"
+    },
+    {
+      "id": "B3",
+      "defect_type": "Resource",
+      "scenario": "[defect-probing] 请求体长时间没有完成时应终止读取并返回 408",
+      "description": "请求体有字节上限但没有总读取期限，等待不完整请求可以无限占用连接",
+      "file_path": "src/orbit/entrypoints/api.py",
+      "target_func": "BodyLimitMiddleware.__call__",
+      "bug_range": "line 29-42",
+      "evidence": "新增中间件循环等待 receive，无总时间限制；可控 receive 返回一个未完成块后永久等待即可稳定复现",
+      "expect_outcome": "在配置的总读取期限内返回 408，不能继续调用应用；通过事件驱动的 ASGI receive 验证",
+      "severity": "P1",
+      "status": "confirmed",
+      "fixed": true,
+      "regression": {
+        "file": "tests/unit/entrypoints/test_body_limit.py",
+        "test": "test_body_limit_rejects_slow_upload",
+        "before": "failed",
+        "after": "passed"
+      },
+      "status_reason": "实现过程中的历史缺陷，已修复；最终版本回归通过，不作为当前未解决问题。",
+      "original_file_path": "src/orbit/api.py"
+    }
+  ]
+}

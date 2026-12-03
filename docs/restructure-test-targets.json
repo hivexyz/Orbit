@@ -1,0 +1,522 @@
+{
+  "scope_type": "diff",
+  "TARGETS": [
+    {
+      "file_path": "src/orbit/agent/budget.py",
+      "target_type": "file",
+      "symbol": "budget",
+      "locator": "__init__:11, __init__:17, check_time:31, remaining_seconds:35, consume_turn:38, reserve_model:44, settle_model:60, consume_tool:72, consume_recovery:79, snapshot:85",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/agent/context.py",
+      "target_type": "file",
+      "symbol": "context",
+      "locator": "__post_init__:45, emit:57, call_tool:67, read_evidence:182, reject:68",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/agent/engine.py",
+      "target_type": "file",
+      "symbol": "engine",
+      "locator": "__init__:24, catalog:30, run_skill:58, execute:93, _run_action:108, _next_action:119, _execute:151",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/agent/finalizer.py",
+      "target_type": "file",
+      "symbol": "finalizer",
+      "locator": "finish:10, failure:63",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/agent/memory.py",
+      "target_type": "file",
+      "symbol": "memory",
+      "locator": "_sources:14, __init__:33, archive:44, local_evidence:63, observe:67, complete:89, resolve_transient_issues:96, resolve_issues:102, open_issues:117, render:120",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/agent/recovery.py",
+      "target_type": "file",
+      "symbol": "recovery",
+      "locator": "fingerprint:48, decide:26, __init__:56, observe:61, stalled:79",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/application/factory.py",
+      "target_type": "file",
+      "symbol": "factory",
+      "locator": "build_tools:13",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/application/service.py",
+      "target_type": "file",
+      "symbol": "service",
+      "locator": "__init__:30, ready:72, start:75, stop:92, submit:110, cancel:133, _worker:151, _execute:180, _finish_error:248, catalog:264, _maintain:270",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/config/environment.py",
+      "target_type": "file",
+      "symbol": "environment",
+      "locator": "environment_value:7",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/config/models.py",
+      "target_type": "file",
+      "symbol": "models",
+      "locator": "check_contract:45, check_credentials:97, check_url:124, effective_budget:174",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/config/settings.py",
+      "target_type": "file",
+      "symbol": "settings",
+      "locator": "check_names:22, load:33, resolve_path:59",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/domain/models.py",
+      "target_type": "file",
+      "symbol": "models",
+      "locator": "utc_now:10, failure:35, check_route:63, check_action:115",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/domain/ports.py",
+      "target_type": "file",
+      "symbol": "ports",
+      "locator": "append_event:9, put_evidence:23, get_evidence:24",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/domain/reports.py",
+      "target_type": "file",
+      "symbol": "reports",
+      "locator": "bound_report:6",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/domain/tokens.py",
+      "target_type": "file",
+      "symbol": "tokens",
+      "locator": "estimate_tokens:7",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/entrypoints/api.py",
+      "target_type": "file",
+      "symbol": "api",
+      "locator": "create_app:25, lifespan:29, principal:44, health:62, ready:66, catalog:73, submit:77, list_tasks:98, get_task:116, cancel:123, trace:130, evidence_manifest:151, read_evidence:166, feedback:188, metrics:200",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/entrypoints/cli.py",
+      "target_type": "file",
+      "symbol": "cli",
+      "locator": "run_task:18, main:40",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/entrypoints/middleware.py",
+      "target_type": "file",
+      "symbol": "middleware",
+      "locator": "__init__:10, __call__:15, replay:46",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/llm/base.py",
+      "target_type": "file",
+      "symbol": "base",
+      "locator": "__init__:12, reset_usage:21, usage:24, output_reservation:27, input_estimate:30, next_action:41, close:48",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/llm/openai.py",
+      "target_type": "file",
+      "symbol": "openai",
+      "locator": "__init__:17, _messages:34, input_estimate:64, output_reservation:69, next_action:72, close:132",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/llm/parsing.py",
+      "target_type": "file",
+      "symbol": "parsing",
+      "locator": "_boxed_answer:10, parse_action:26",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/llm/rules.py",
+      "target_type": "file",
+      "symbol": "rules",
+      "locator": "__init__:11, next_action:14",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/security/auth.py",
+      "target_type": "file",
+      "symbol": "auth",
+      "locator": "__init__:12, secrets:35, authenticate:38, principal:47",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/security/exceptions.py",
+      "target_type": "file",
+      "symbol": "exceptions",
+      "locator": "",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/security/policy.py",
+      "target_type": "file",
+      "symbol": "policy",
+      "locator": "authorize:8",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/security/redaction.py",
+      "target_type": "file",
+      "symbol": "redaction",
+      "locator": "__init__:26, text:29, redact:34",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/skills/base.py",
+      "target_type": "file",
+      "symbol": "base",
+      "locator": "run:24, validate_completion:26",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/skills/builtins.py",
+      "target_type": "file",
+      "symbol": "builtins",
+      "locator": "run:27, run:66, validate_completion:86",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/skills/registry.py",
+      "target_type": "file",
+      "symbol": "registry",
+      "locator": "__init__:9, register:12, get:19, list:22",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/storage/sqlite.py",
+      "target_type": "file",
+      "symbol": "sqlite",
+      "locator": "__init__:45, open:52, close:109, transaction:118, _record:130, create:144, get:199, claim:211, finish:229, cancel:275, recover:300, _event:373, append_event:414, events:437, add_feedback:446, counts:461, owner_counts:469, list_tasks:477, prune:522, put_evidence:533, get_evidence:545, list_evidence:555",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/base.py",
+      "target_type": "file",
+      "symbol": "base",
+      "locator": "__init__:11, validate:15, execute:23, __init__:28, register:31, get:37, list:40",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/builtin.py",
+      "target_type": "file",
+      "symbol": "builtin",
+      "locator": "summarize_rows:49, __init__:10, execute:42",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/cli.py",
+      "target_type": "file",
+      "symbol": "cli",
+      "locator": "validate:20, _resolve_argument_path:42, _environment:45, execute:53, read_limited:80",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/mcp.py",
+      "target_type": "file",
+      "symbol": "mcp",
+      "locator": "__init__:19, __init__:27, __aiter__:31, aclose:40, __init__:45, handle_async_request:49, aclose:59, _invoke:64, execute:81",
+      "source": "untracked",
+      "reason": "用户明确要求重组整个 src/orbit 包，验证模块职责、导入和原行为",
+      "hunks": []
+    }
+  ],
+  "diff_context": {
+    "files": [
+      {
+        "file_path": "src/orbit/agent/budget.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/agent/context.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/agent/engine.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/agent/finalizer.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/agent/memory.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/agent/recovery.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/application/factory.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/application/service.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/config/environment.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/config/models.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/config/settings.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/domain/models.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/domain/ports.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/domain/reports.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/domain/tokens.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/entrypoints/api.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/entrypoints/cli.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/entrypoints/middleware.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/llm/base.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/llm/openai.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/llm/parsing.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/llm/rules.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/security/auth.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/security/exceptions.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/security/policy.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/security/redaction.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/skills/base.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/skills/builtins.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/skills/registry.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/storage/sqlite.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/tools/base.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/tools/builtin.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/tools/cli.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/tools/mcp.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      }
+    ]
+  },
+  "fallback_notes": [
+    "用户明确选择整个 src/orbit 的结构重组，回归范围覆盖整个包；未扩大到其他仓库。"
+  ]
+}

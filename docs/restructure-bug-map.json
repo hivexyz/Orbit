@@ -1,0 +1,17 @@
+{
+  "BUG_MAP": [],
+  "filtered_candidates": [
+    {
+      "location": "agent / skills package initialization",
+      "concern": "公开包导出可能形成循环导入",
+      "evidence": "Skill 上下文引用仅在 TYPE_CHECKING 中导入，两个独立进程的导入顺序检查通过",
+      "reason": "当前依赖已解耦，没有可观测故障"
+    },
+    {
+      "location": "storage.sqlite / llm.base",
+      "concern": "存储和模型适配依赖 Agent 中的通用函数",
+      "evidence": "报告限制、token 估算和存储协议已迁入 domain，源代码中没有旧模块路径",
+      "reason": "当前实现符合新的依赖边界"
+    }
+  ]
+}

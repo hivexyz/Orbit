@@ -1,0 +1,225 @@
+{
+  "scope_type": "diff",
+  "TARGETS": [
+    {
+      "file_path": "src/orbit/agent/engine.py",
+      "target_type": "file",
+      "symbol": "agent",
+      "locator": "next_action:24, close:31, __init__:36, next_action:39, __init__:59, next_action:76, close:126, __init__:131, catalog:135, run_skill:161, execute:191",
+      "source": "untracked",
+      "reason": "新增运行时模块，验证契约与失败边界",
+      "hunks": [],
+      "original_file_path": "src/orbit/agent.py"
+    },
+    {
+      "file_path": "src/orbit/entrypoints/api.py",
+      "target_type": "file",
+      "symbol": "api",
+      "locator": "create_app:73, __init__:22, __call__:27, lifespan:77, principal:92, health:110, ready:114, catalog:121, submit:125, list_tasks:146, get_task:164, cancel:171, trace:178, feedback:199, metrics:211, replay:58",
+      "source": "untracked",
+      "reason": "新增运行时模块，验证契约与失败边界",
+      "hunks": [],
+      "original_file_path": "src/orbit/api.py"
+    },
+    {
+      "file_path": "src/orbit/config/settings.py",
+      "target_type": "file",
+      "symbol": "config",
+      "locator": "environment_value:198, check_contract:48, check_credentials:98, check_url:123, check_names:157, load:168, resolve_path:194",
+      "source": "untracked",
+      "reason": "新增运行时模块，验证契约与失败边界",
+      "hunks": [],
+      "original_file_path": "src/orbit/config.py"
+    },
+    {
+      "file_path": "src/orbit/agent/context.py",
+      "target_type": "file",
+      "symbol": "context",
+      "locator": "append_event:17, emit:41, call_tool:51, reject:52",
+      "source": "untracked",
+      "reason": "新增运行时模块，验证契约与失败边界",
+      "hunks": [],
+      "original_file_path": "src/orbit/context.py"
+    },
+    {
+      "file_path": "src/orbit/domain/models.py",
+      "target_type": "file",
+      "symbol": "models",
+      "locator": "utc_now:10, failure:31, check_route:59, check_action:108",
+      "source": "untracked",
+      "reason": "新增运行时模块，验证契约与失败边界",
+      "hunks": [],
+      "original_file_path": "src/orbit/models.py"
+    },
+    {
+      "file_path": "src/orbit/security/auth.py",
+      "target_type": "file",
+      "symbol": "security",
+      "locator": "authorize:60, __init__:16, secrets:39, authenticate:42, principal:51, __init__:76, text:79, redact:84",
+      "source": "untracked",
+      "reason": "新增运行时模块，验证契约与失败边界",
+      "hunks": [],
+      "original_file_path": "src/orbit/security.py"
+    },
+    {
+      "file_path": "src/orbit/application/service.py",
+      "target_type": "file",
+      "symbol": "service",
+      "locator": "build_tools:26, __init__:42, ready:83, start:86, stop:103, submit:121, cancel:144, _worker:151, _execute:180, catalog:229, _maintain:235",
+      "source": "untracked",
+      "reason": "新增运行时模块，验证契约与失败边界",
+      "hunks": [],
+      "original_file_path": "src/orbit/service.py"
+    },
+    {
+      "file_path": "src/orbit/skills/base.py",
+      "target_type": "file",
+      "symbol": "skills",
+      "locator": "run:20, __init__:24, register:27, get:34, list:37, run:53, run:92",
+      "source": "untracked",
+      "reason": "新增运行时模块，验证契约与失败边界",
+      "hunks": [],
+      "original_file_path": "src/orbit/skills.py"
+    },
+    {
+      "file_path": "src/orbit/storage/sqlite.py",
+      "target_type": "file",
+      "symbol": "store",
+      "locator": "__init__:40, open:47, close:93, transaction:102, _record:114, create:127, get:180, claim:192, finish:210, cancel:251, recover:270, _event:294, append_event:335, events:358, add_feedback:367, counts:382, owner_counts:390, list_tasks:398, prune:443",
+      "source": "untracked",
+      "reason": "新增运行时模块，验证契约与失败边界",
+      "hunks": [],
+      "original_file_path": "src/orbit/store.py"
+    },
+    {
+      "file_path": "src/orbit/tools/base.py",
+      "target_type": "file",
+      "symbol": "base",
+      "locator": "__init__:11, validate:15, execute:23, __init__:28, register:31, get:37, list:40",
+      "source": "untracked",
+      "reason": "新增运行时模块，验证契约与失败边界",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/builtin.py",
+      "target_type": "file",
+      "symbol": "builtin",
+      "locator": "summarize_rows:49, __init__:10, execute:42",
+      "source": "untracked",
+      "reason": "新增运行时模块，验证契约与失败边界",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/mcp.py",
+      "target_type": "file",
+      "symbol": "mcp",
+      "locator": "__init__:19, __init__:27, __aiter__:31, aclose:40, __init__:45, handle_async_request:49, aclose:59, _invoke:64, execute:81",
+      "source": "untracked",
+      "reason": "新增运行时模块，验证契约与失败边界",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/cli.py",
+      "target_type": "file",
+      "symbol": "CLITool",
+      "locator": "validate:20, _resolve_argument_path:42, _environment:45, execute:53, read_limited:80",
+      "source": "untracked",
+      "reason": "CLI 后端为业务执行模块，包含进程、路径与输出边界",
+      "hunks": []
+    }
+  ],
+  "diff_context": {
+    "files": [
+      {
+        "file_path": "src/orbit/agent/engine.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/agent.py"
+      },
+      {
+        "file_path": "src/orbit/entrypoints/api.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/api.py"
+      },
+      {
+        "file_path": "src/orbit/config/settings.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/config.py"
+      },
+      {
+        "file_path": "src/orbit/agent/context.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/context.py"
+      },
+      {
+        "file_path": "src/orbit/domain/models.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/models.py"
+      },
+      {
+        "file_path": "src/orbit/security/auth.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/security.py"
+      },
+      {
+        "file_path": "src/orbit/application/service.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/service.py"
+      },
+      {
+        "file_path": "src/orbit/skills/base.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/skills.py"
+      },
+      {
+        "file_path": "src/orbit/storage/sqlite.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/store.py"
+      },
+      {
+        "file_path": "src/orbit/tools/base.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/tools/builtin.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/tools/mcp.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/tools/cli.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      }
+    ]
+  },
+  "fallback_notes": [
+    "仓库没有 HEAD；新增文件直接读取，不伪造 diff hunk。CLI 与 MCP 示例入口通过集成验证覆盖。"
+  ]
+}

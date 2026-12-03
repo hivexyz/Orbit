@@ -1,0 +1,96 @@
+{
+  "source_modules": {
+    "src/orbit/agent.py": [
+      "src/orbit/agent/engine.py"
+    ],
+    "src/orbit/api.py": [
+      "src/orbit/entrypoints/api.py",
+      "src/orbit/entrypoints/middleware.py"
+    ],
+    "src/orbit/budget.py": [
+      "src/orbit/agent/budget.py",
+      "src/orbit/domain/tokens.py"
+    ],
+    "src/orbit/cli.py": [
+      "src/orbit/entrypoints/cli.py"
+    ],
+    "src/orbit/config.py": [
+      "src/orbit/config/models.py",
+      "src/orbit/config/settings.py",
+      "src/orbit/config/environment.py"
+    ],
+    "src/orbit/context.py": [
+      "src/orbit/agent/context.py",
+      "src/orbit/domain/ports.py"
+    ],
+    "src/orbit/finalizer.py": [
+      "src/orbit/agent/finalizer.py",
+      "src/orbit/domain/reports.py"
+    ],
+    "src/orbit/memory.py": [
+      "src/orbit/agent/memory.py",
+      "src/orbit/domain/ports.py"
+    ],
+    "src/orbit/models.py": [
+      "src/orbit/domain/models.py"
+    ],
+    "src/orbit/parsing.py": [
+      "src/orbit/llm/parsing.py"
+    ],
+    "src/orbit/planners.py": [
+      "src/orbit/llm/base.py",
+      "src/orbit/llm/rules.py",
+      "src/orbit/llm/openai.py"
+    ],
+    "src/orbit/recovery.py": [
+      "src/orbit/agent/recovery.py"
+    ],
+    "src/orbit/security.py": [
+      "src/orbit/security/auth.py",
+      "src/orbit/security/policy.py",
+      "src/orbit/security/redaction.py",
+      "src/orbit/security/exceptions.py"
+    ],
+    "src/orbit/service.py": [
+      "src/orbit/application/service.py",
+      "src/orbit/application/factory.py"
+    ],
+    "src/orbit/skills.py": [
+      "src/orbit/skills/base.py",
+      "src/orbit/skills/registry.py",
+      "src/orbit/skills/builtins.py"
+    ],
+    "src/orbit/store.py": [
+      "src/orbit/storage/sqlite.py"
+    ]
+  },
+  "tests": {
+    "tests/test_cli_tool.py": "tests/unit/tools/test_cli_tool.py",
+    "tests/test_evidence_api.py": "tests/integration/test_evidence_api.py",
+    "tests/test_agent_upgrade.py": "tests/unit/agent/test_agent_upgrade.py",
+    "tests/test_registry.py": "tests/unit/tools/test_registry.py",
+    "tests/test_parsing.py": "tests/unit/llm/test_parsing.py",
+    "tests/test_security.py": "tests/unit/security/test_security.py",
+    "tests/test_agent.py": "tests/unit/agent/test_agent.py",
+    "tests/test_partial_delivery.py": "tests/integration/test_partial_delivery.py",
+    "tests/test_crash_recovery.py": "tests/unit/storage/test_crash_recovery.py",
+    "tests/test_service.py": "tests/integration/test_service.py",
+    "tests/test_model_usage.py": "tests/unit/llm/test_model_usage.py",
+    "tests/test_store_upgrade.py": "tests/unit/storage/test_store_upgrade.py",
+    "tests/test_operations.py": "tests/integration/test_operations.py",
+    "tests/test_recovery.py": "tests/unit/agent/test_recovery.py",
+    "tests/test_finalizer.py": "tests/unit/agent/test_finalizer.py",
+    "tests/test_store.py": "tests/unit/storage/test_store.py",
+    "tests/test_body_limit.py": "tests/unit/entrypoints/test_body_limit.py",
+    "tests/test_config.py": "tests/unit/config/test_config.py",
+    "tests/test_skills.py": "tests/unit/skills/test_skills.py",
+    "tests/test_models.py": "tests/unit/domain/test_models.py",
+    "tests/test_context.py": "tests/unit/agent/test_context.py",
+    "tests/test_memory.py": "tests/unit/agent/test_memory.py",
+    "tests/test_budget.py": "tests/unit/agent/test_budget.py",
+    "tests/test_api.py": "tests/integration/test_api.py",
+    "tests/test_builtin.py": "tests/unit/tools/test_builtin.py",
+    "tests/test_mcp_tool.py": "tests/integration/test_mcp_tool.py",
+    "tests/test_upgrade_boundaries.py": "tests/unit/agent/test_upgrade_boundaries.py"
+  }
+}

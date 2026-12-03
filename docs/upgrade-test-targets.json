@@ -1,0 +1,324 @@
+{
+  "scope_type": "diff",
+  "TARGETS": [
+    {
+      "file_path": "src/orbit/agent/engine.py",
+      "target_type": "file",
+      "symbol": "agent",
+      "locator": "__init__:25, catalog:31, run_skill:59, execute:94, _run_action:109, _next_action:120, _execute:152",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": [],
+      "original_file_path": "src/orbit/agent.py"
+    },
+    {
+      "file_path": "src/orbit/entrypoints/api.py",
+      "target_type": "file",
+      "symbol": "api",
+      "locator": "create_app:73, __init__:22, __call__:27, lifespan:77, principal:92, health:110, ready:114, catalog:121, submit:125, list_tasks:146, get_task:164, cancel:171, trace:178, evidence_manifest:199, read_evidence:214, feedback:236, metrics:248, replay:58",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": [],
+      "original_file_path": "src/orbit/api.py"
+    },
+    {
+      "file_path": "src/orbit/agent/budget.py",
+      "target_type": "file",
+      "symbol": "budget",
+      "locator": "estimate_tokens:18, __init__:13, __init__:27, check_time:41, remaining_seconds:45, consume_turn:48, reserve_model:54, settle_model:70, consume_tool:82, consume_recovery:89, snapshot:95",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": [],
+      "original_file_path": "src/orbit/budget.py"
+    },
+    {
+      "file_path": "src/orbit/config/settings.py",
+      "target_type": "file",
+      "symbol": "config",
+      "locator": "environment_value:237, check_contract:50, check_credentials:102, check_url:129, effective_budget:179, check_names:196, load:207, resolve_path:233",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": [],
+      "original_file_path": "src/orbit/config.py"
+    },
+    {
+      "file_path": "src/orbit/agent/context.py",
+      "target_type": "file",
+      "symbol": "context",
+      "locator": "append_event:21, __post_init__:56, emit:68, call_tool:78, read_evidence:193, reject:79",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": [],
+      "original_file_path": "src/orbit/context.py"
+    },
+    {
+      "file_path": "src/orbit/agent/finalizer.py",
+      "target_type": "file",
+      "symbol": "finalizer",
+      "locator": "bound_report:8, finish:25, failure:78",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": [],
+      "original_file_path": "src/orbit/finalizer.py"
+    },
+    {
+      "file_path": "src/orbit/agent/memory.py",
+      "target_type": "file",
+      "symbol": "memory",
+      "locator": "_sources:19, put_evidence:15, get_evidence:16, __init__:38, archive:49, local_evidence:68, observe:72, complete:94, resolve_transient_issues:101, resolve_issues:107, open_issues:122, render:125",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": [],
+      "original_file_path": "src/orbit/memory.py"
+    },
+    {
+      "file_path": "src/orbit/domain/models.py",
+      "target_type": "file",
+      "symbol": "models",
+      "locator": "utc_now:10, failure:35, check_route:63, check_action:115",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": [],
+      "original_file_path": "src/orbit/models.py"
+    },
+    {
+      "file_path": "src/orbit/llm/parsing.py",
+      "target_type": "file",
+      "symbol": "parsing",
+      "locator": "_boxed_answer:10, parse_action:26",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": [],
+      "original_file_path": "src/orbit/parsing.py"
+    },
+    {
+      "file_path": "src/orbit/llm/openai.py",
+      "target_type": "file",
+      "symbol": "planners",
+      "locator": "__init__:18, reset_usage:27, usage:30, output_reservation:33, input_estimate:36, next_action:47, close:54, __init__:59, next_action:62, __init__:82, _messages:99, input_estimate:129, output_reservation:134, next_action:137, close:197",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": [],
+      "original_file_path": "src/orbit/planners.py"
+    },
+    {
+      "file_path": "src/orbit/agent/recovery.py",
+      "target_type": "file",
+      "symbol": "recovery",
+      "locator": "fingerprint:48, decide:26, __init__:56, observe:61, stalled:79",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": [],
+      "original_file_path": "src/orbit/recovery.py"
+    },
+    {
+      "file_path": "src/orbit/security/auth.py",
+      "target_type": "file",
+      "symbol": "security",
+      "locator": "authorize:60, __init__:16, secrets:39, authenticate:42, principal:51, __init__:86, text:89, redact:94",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": [],
+      "original_file_path": "src/orbit/security.py"
+    },
+    {
+      "file_path": "src/orbit/application/service.py",
+      "target_type": "file",
+      "symbol": "service",
+      "locator": "build_tools:26, __init__:42, ready:84, start:87, stop:104, submit:122, cancel:145, _worker:163, _execute:192, _finish_error:260, catalog:276, _maintain:282",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": [],
+      "original_file_path": "src/orbit/service.py"
+    },
+    {
+      "file_path": "src/orbit/skills/base.py",
+      "target_type": "file",
+      "symbol": "skills",
+      "locator": "run:21, validate_completion:23, __init__:33, register:36, get:43, list:46, run:62, run:101, validate_completion:121",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": [],
+      "original_file_path": "src/orbit/skills.py"
+    },
+    {
+      "file_path": "src/orbit/storage/sqlite.py",
+      "target_type": "file",
+      "symbol": "store",
+      "locator": "__init__:45, open:52, close:109, transaction:118, _record:130, create:144, get:199, claim:211, finish:229, cancel:275, recover:300, _event:373, append_event:414, events:437, add_feedback:446, counts:461, owner_counts:469, list_tasks:477, prune:522, put_evidence:533, get_evidence:545, list_evidence:555",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": [],
+      "original_file_path": "src/orbit/store.py"
+    },
+    {
+      "file_path": "src/orbit/tools/base.py",
+      "target_type": "file",
+      "symbol": "base",
+      "locator": "__init__:11, validate:15, execute:23, __init__:28, register:31, get:37, list:40",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/builtin.py",
+      "target_type": "file",
+      "symbol": "builtin",
+      "locator": "summarize_rows:49, __init__:10, execute:42",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/cli.py",
+      "target_type": "file",
+      "symbol": "cli",
+      "locator": "validate:20, _resolve_argument_path:42, _environment:45, execute:53, read_limited:80",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/mcp.py",
+      "target_type": "file",
+      "symbol": "mcp",
+      "locator": "__init__:19, __init__:27, __aiter__:31, aclose:40, __init__:45, handle_async_request:49, aclose:59, _invoke:64, execute:81",
+      "source": "untracked",
+      "reason": "验证升级功能与原契约兼容性",
+      "hunks": []
+    }
+  ],
+  "diff_context": {
+    "files": [
+      {
+        "file_path": "src/orbit/agent/engine.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/agent.py"
+      },
+      {
+        "file_path": "src/orbit/entrypoints/api.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/api.py"
+      },
+      {
+        "file_path": "src/orbit/agent/budget.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/budget.py"
+      },
+      {
+        "file_path": "src/orbit/config/settings.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/config.py"
+      },
+      {
+        "file_path": "src/orbit/agent/context.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/context.py"
+      },
+      {
+        "file_path": "src/orbit/agent/finalizer.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/finalizer.py"
+      },
+      {
+        "file_path": "src/orbit/agent/memory.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/memory.py"
+      },
+      {
+        "file_path": "src/orbit/domain/models.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/models.py"
+      },
+      {
+        "file_path": "src/orbit/llm/parsing.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/parsing.py"
+      },
+      {
+        "file_path": "src/orbit/llm/openai.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/planners.py"
+      },
+      {
+        "file_path": "src/orbit/agent/recovery.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/recovery.py"
+      },
+      {
+        "file_path": "src/orbit/security/auth.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/security.py"
+      },
+      {
+        "file_path": "src/orbit/application/service.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/service.py"
+      },
+      {
+        "file_path": "src/orbit/skills/base.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/skills.py"
+      },
+      {
+        "file_path": "src/orbit/storage/sqlite.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": [],
+        "original_file_path": "src/orbit/store.py"
+      },
+      {
+        "file_path": "src/orbit/tools/base.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/tools/builtin.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/tools/cli.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      },
+      {
+        "file_path": "src/orbit/tools/mcp.py",
+        "status": "untracked",
+        "mode": "untracked",
+        "hunks": []
+      }
+    ]
+  }
+}

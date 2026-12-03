@@ -1,0 +1,37 @@
+{
+  "BUG_MAP": [
+    {
+      "id": "U1",
+      "defect_type": "Security",
+      "scenario": "[defect-probing] 同一任务中重复提交已经尝试过的写动作时应拒绝再次执行",
+      "description": "禁止自动重试没有覆盖模型下一轮重复提交同一写动作的路径",
+      "file_path": "src/orbit/agent/context.py",
+      "target_func": "ExecutionContext.call_tool",
+      "bug_range": "line 76-125",
+      "evidence": "新增执行入口对缓存和预算做检查，但尚未记录已尝试的写动作；连续两次相同 writable 调用会两次进入 tool.execute，稳定产生重复副作用",
+      "expect_outcome": "正确结果为只执行一次并拒绝重复动作；使用计数型写工具验证 calls=1，第二次返回 WRITE_ALREADY_ATTEMPTED",
+      "severity": "P1",
+      "status": "confirmed",
+      "fixed": true,
+      "regression": "tests/unit/agent/test_upgrade_boundaries.py::test_repeated_write_action_executes_only_once",
+      "status_reason": "已稳定复现重复写动作，修复后保留正确行为断言并通过。",
+      "original_file_path": "src/orbit/context.py"
+    },
+    {
+      "id": "U2",
+      "defect_type": "Boundary Errors",
+      "scenario": "[defect-probing] 长历史仍可裁剪时应为任务和工具目录预留输入空间后继续决策",
+      "description": "工作上下文使用全部输入预算，追加任务与目录后会提前触发模型上下文超限",
+      "file_path": "src/orbit/agent/engine.py",
+      "target_func": "Agent._next_action",
+      "bug_range": "line 299-308",
+      "evidence": "新增 ContextManager 只按自身 payload 上限裁剪，Agent 随后计算完整提示词超过上限就退出，未利用仍可移除的旧观察和索引预览",
+      "expect_outcome": "正确结果为在完整提示词预算内裁剪可丢弃的视图并发起一次模型调用；原始证据仍保留；以较小窗口和多条大观察稳定验证",
+      "severity": "P1",
+      "status": "dismissed",
+      "fixed": false,
+      "status_reason": "初始用例包含无法容纳的任务输入；调整为有效输入后旧实现也通过，未确认该候选。完整提示词裁剪改进已保留并通过回归。",
+      "original_file_path": "src/orbit/agent.py"
+    }
+  ]
+}
