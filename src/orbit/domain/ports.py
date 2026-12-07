@@ -15,6 +15,7 @@ class TraceSink(Protocol):
         step: int = 0,
         call_id: str | None = None,
         skill: str | None = None,
+        workflow: str | None = None,
         tool: str | None = None,
     ) -> None: ...
 

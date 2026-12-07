@@ -13,6 +13,10 @@ class Redactor:
         "completion_tokens",
         "cached_tokens",
         "max_total_tokens",
+        "max_output_tokens",
+        "max_output_tokens_per_call",
+        "summary_tokens",
+        "reserved_output_tokens",
         "remaining_tokens",
     }
     _sensitive_key = re.compile(

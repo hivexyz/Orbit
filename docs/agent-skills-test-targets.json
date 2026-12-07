@@ -1,0 +1,224 @@
+{
+  "scope_type": "diff",
+  "TARGETS": [
+    {
+      "file_path": "src/orbit/agent/context.py",
+      "target_type": "file",
+      "symbol": "context",
+      "locator": "__post_init__:46, emit:58, call_tool:69, read_evidence:184, reject:70",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/agent/engine.py",
+      "target_type": "file",
+      "symbol": "engine",
+      "locator": "__init__:26, catalog:40, run_workflow:75, execute:110, _run_action:125, _next_action:176, _execute:208",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/agent/finalizer.py",
+      "target_type": "file",
+      "symbol": "finalizer",
+      "locator": "finish:10, failure:64",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/agent/memory.py",
+      "target_type": "file",
+      "symbol": "memory",
+      "locator": "_sources:15, __init__:34, archive:46, local_evidence:65, observe:69, complete:92, resolve_transient_issues:99, resolve_issues:105, open_issues:120, render:123",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/agent/recovery.py",
+      "target_type": "file",
+      "symbol": "recovery",
+      "locator": "fingerprint:48, decide:26, __init__:56, observe:61, stalled:79",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/application/service.py",
+      "target_type": "file",
+      "symbol": "service",
+      "locator": "__init__:31, ready:77, start:80, stop:97, submit:115, cancel:138, _worker:156, _execute:185, _finish_error:253, catalog:269, _maintain:275",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/config/models.py",
+      "target_type": "file",
+      "symbol": "models",
+      "locator": "check_contract:45, check_credentials:98, check_url:125, unique_bindings:176, effective_budget:202",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/config/settings.py",
+      "target_type": "file",
+      "symbol": "settings",
+      "locator": "check_names:23, load:36, resolve_path:66",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/domain/models.py",
+      "target_type": "file",
+      "symbol": "models",
+      "locator": "utc_now:10, failure:35, check_route:65, check_action:120",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/domain/ports.py",
+      "target_type": "file",
+      "symbol": "ports",
+      "locator": "append_event:9, put_evidence:24, get_evidence:25",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/entrypoints/api.py",
+      "target_type": "file",
+      "symbol": "api",
+      "locator": "create_app:29, lifespan:33, principal:48, health:66, ready:70, catalog:77, skills:81, skill_info:85, skill_resource:97, submit:123, list_tasks:144, get_task:162, cancel:169, trace:176, evidence_manifest:197, read_evidence:212, feedback:234, metrics:246",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/entrypoints/cli.py",
+      "target_type": "file",
+      "symbol": "cli",
+      "locator": "run_task:19, main:43",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/llm/openai.py",
+      "target_type": "file",
+      "symbol": "openai",
+      "locator": "__init__:17, _messages:34, input_estimate:70, output_reservation:75, next_action:78, close:138",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/llm/rules.py",
+      "target_type": "file",
+      "symbol": "rules",
+      "locator": "__init__:11, next_action:14",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/security/auth.py",
+      "target_type": "file",
+      "symbol": "auth",
+      "locator": "__init__:12, secrets:36, authenticate:39, principal:48",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/skills/catalog.py",
+      "target_type": "file",
+      "symbol": "catalog",
+      "locator": "__init__:13, get:18, list:24, discover:27, _diagnostic:70, _register:73, _marketplace:112, activate:167",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/skills/models.py",
+      "target_type": "file",
+      "symbol": "models",
+      "locator": "__init__:12, nonblank_description:30, name:44, description:48, disclosure:51, model_context:67",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/skills/parser.py",
+      "target_type": "file",
+      "symbol": "parser",
+      "locator": "read_frontmatter:27, parse_metadata:48, header_hash:62, read_instructions:66, construct_mapping:14",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/skills/resources.py",
+      "target_type": "file",
+      "symbol": "resources",
+      "locator": "bounded_children:14, resolve_resource:24, list_resources:38, read_resource:61",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/skills/runtime.py",
+      "target_type": "file",
+      "symbol": "runtime",
+      "locator": "__init__:20, visible:23, tool_definitions:31, _authorize:80, activate:96, resource:140, script:175",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/storage/sqlite.py",
+      "target_type": "file",
+      "symbol": "sqlite",
+      "locator": "__init__:45, open:52, close:109, transaction:118, _record:130, create:144, get:207, claim:219, finish:237, cancel:283, recover:308, _event:381, append_event:422, events:447, add_feedback:456, counts:471, owner_counts:479, list_tasks:487, prune:532, put_evidence:543, get_evidence:555, list_evidence:565",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/workflows/base.py",
+      "target_type": "file",
+      "symbol": "base",
+      "locator": "run:24, validate_completion:26",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/workflows/builtins.py",
+      "target_type": "file",
+      "symbol": "builtins",
+      "locator": "run:27, run:66, validate_completion:86",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/workflows/registry.py",
+      "target_type": "file",
+      "symbol": "registry",
+      "locator": "__init__:9, register:12, get:19, list:22",
+      "source": "diff_hunk",
+      "reason": "用户明确要求把 Skill 改为文档型 Agent Skills，验证解析、权限、上下文与兼容性",
+      "hunks": []
+    }
+  ],
+  "fallback_notes": [
+    "范围为用户明确要求的 Agent Skills 集成及其直接调用链。"
+  ]
+}

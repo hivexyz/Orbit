@@ -21,6 +21,12 @@ planner:
   kind: rules
   base_url: https://api.openai.com/v1
   model: gpt-4o-mini
+skills:
+  directories: [../skills]
+  script_bindings:
+    - skill: metric-brief
+      path: scripts/read_metrics.py
+      tool: metric_query
 tools:
   - name: py_version
     kind: cli
@@ -31,7 +37,7 @@ tools:
   - name: metric_query
     kind: cli
     description: 读取公开模拟指标 CSV
-    command: ["${PYTHON}", examples/metrics_cli.py]
+    command: ["${PYTHON}", skills/metric-brief/scripts/read_metrics.py]
     workdir: ..
     idempotent: true
     arg_names: [path]

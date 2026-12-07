@@ -30,6 +30,7 @@ class ExecutionContext:
     max_steps: int
     step: int = 0
     skill_name: str | None = None
+    workflow_name: str | None = None
     skill_evidence_ids: list[str] | None = None
     budget_config: BudgetConfig | None = None
     memory_config: MemoryConfig | None = None
@@ -61,6 +62,7 @@ class ExecutionContext:
             self.redactor.redact(payload),
             step=self.step,
             skill=self.skill_name,
+            workflow=self.workflow_name,
             **fields,
         )
 

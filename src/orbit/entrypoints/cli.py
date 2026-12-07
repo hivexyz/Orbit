@@ -13,11 +13,14 @@ from orbit.config.environment import environment_value
 from orbit.config.settings import Settings
 from orbit.domain.models import TERMINAL_STATUSES, TaskRequest, TaskStatus
 from orbit.entrypoints.api import create_app
+from orbit.skills.catalog import SkillCatalog
 
 
 async def run_task(settings: Settings, args: argparse.Namespace) -> int:
     inputs = json.loads(args.inputs)
-    request = TaskRequest(task=args.task, skill=args.skill, tool=args.tool, inputs=inputs)
+    request = TaskRequest(
+        task=args.task, skill=args.skill, tool=args.tool, workflow=args.workflow, inputs=inputs
+    )
     service = TaskService(settings)
     await service.start()
     try:
@@ -47,10 +50,16 @@ def main() -> None:
     run = subparsers.add_parser("run", help="独占账本并运行单个本地任务")
     run.add_argument("task")
     run.add_argument("--skill")
+    run.add_argument("--workflow", help="显式运行固定 Python 流程")
     run.add_argument("--tool")
     run.add_argument("--inputs", default="{}", help="JSON 输入参数")
     run.add_argument("--token-env", help="启用认证时，从此环境变量读取 API Token")
     subparsers.add_parser("check-config", help="检查配置、工具和必要凭据")
+    skills_parser = subparsers.add_parser("skills", help="发现和查看 SKILL.md 文档包")
+    skills_commands = skills_parser.add_subparsers(dest="skill_command", required=True)
+    skills_commands.add_parser("list", help="只列出元数据和诊断")
+    show = skills_commands.add_parser("show", help="加载指定 Skill 的正文和资源目录")
+    show.add_argument("name")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     try:
@@ -72,6 +81,22 @@ def main() -> None:
             )
         elif args.command == "run":
             sys.exit(asyncio.run(run_task(settings, args)))
+        elif args.command == "skills":
+            catalog = SkillCatalog(settings.skills)
+            catalog.discover()
+            if args.skill_command == "show":
+                print(catalog.activate(args.name).model_dump_json(indent=2))
+            else:
+                print(
+                    json.dumps(
+                        {
+                            "skills": [entry.disclosure() for entry in catalog.list()],
+                            "diagnostics": [item.model_dump() for item in catalog.diagnostics],
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+                )
         else:
             service = TaskService(settings)
             asyncio.run(service.agent.planner.close())

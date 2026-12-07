@@ -8,8 +8,8 @@ from orbit.agent.engine import Agent as Engine
 from orbit.config import Settings
 from orbit.config.settings import Settings as LoadedSettings
 from orbit.llm.base import Planner
-from orbit.skills import Skill
-from orbit.skills.base import Skill as SkillContract
+from orbit.workflows import Workflow
+from orbit.workflows.base import Workflow as WorkflowContract
 
 
 def _runtime_imports(node):
@@ -36,11 +36,13 @@ def test_package_dependencies_follow_runtime_boundaries():
         "domain": {"domain"},
         "config": {"config", "domain"},
         "llm": {"llm", "config", "domain"},
-        "tools": {"tools", "config", "domain"},
-        "skills": {"skills", "domain"},
+        "tools": {"tools", "config", "domain", "platform"},
+        "platform": {"platform"},
+        "skills": {"skills", "domain", "config"},
+        "workflows": {"workflows", "domain"},
         "security": {"security", "config", "domain"},
-        "storage": {"storage", "config", "domain", "security"},
-        "agent": {"agent", "llm", "config", "domain", "security", "tools", "skills"},
+        "storage": {"storage", "config", "domain", "security", "platform"},
+        "agent": {"agent", "llm", "config", "domain", "security", "tools", "skills", "workflows"},
         "application": {
             "application",
             "agent",
@@ -51,6 +53,7 @@ def test_package_dependencies_follow_runtime_boundaries():
             "security",
             "tools",
             "skills",
+            "workflows",
         },
     }
     violations = []
@@ -58,7 +61,7 @@ def test_package_dependencies_follow_runtime_boundaries():
         package = path.relative_to(root).parts[0]
         if package not in allowed:
             continue
-        for imported in _runtime_imports(ast.parse(path.read_text())):
+        for imported in _runtime_imports(ast.parse(path.read_text(encoding="utf-8"))):
             parts = imported.split(".")
             if parts[0] == "orbit" and len(parts) > 1 and parts[1] not in allowed[package]:
                 violations.append(f"{path.relative_to(root)} -> {imported}")
@@ -68,5 +71,5 @@ def test_package_dependencies_follow_runtime_boundaries():
 def test_public_package_exports_are_the_canonical_objects():
     assert Agent is Engine
     assert Settings is LoadedSettings
-    assert Skill is SkillContract
+    assert Workflow is WorkflowContract
     assert Planner.__module__ == "orbit.llm.base"

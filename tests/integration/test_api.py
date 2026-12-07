@@ -10,7 +10,9 @@ def test_api_runs_workflow_and_exports_paged_trace(settings):
         assert client.get("/healthz").status_code == 200
         assert client.get("/readyz").status_code == 200
         response = client.post(
-            "/v1/tasks", json={"task": "版本简报"}, headers={"Idempotency-Key": "version-001"}
+            "/v1/tasks",
+            json={"task": "版本简报", "workflow": "version_brief"},
+            headers={"Idempotency-Key": "version-001"},
         )
         assert response.status_code == 202
         task_id = response.json()["task_id"]
@@ -23,7 +25,9 @@ def test_api_runs_workflow_and_exports_paged_trace(settings):
         assert "output" not in listing["tasks"][0]
         assert client.get("/v1/tasks?before=expired-cursor").status_code == 400
         replayed = client.post(
-            "/v1/tasks", json={"task": "版本简报"}, headers={"Idempotency-Key": "version-001"}
+            "/v1/tasks",
+            json={"task": "版本简报", "workflow": "version_brief"},
+            headers={"Idempotency-Key": "version-001"},
         )
         assert replayed.json()["task_id"] == task_id
         assert replayed.headers["Idempotency-Replayed"] == "true"
@@ -56,15 +60,23 @@ def test_api_authentication_and_task_ownership(settings, monkeypatch):
         enabled=True,
         credentials=[
             CredentialConfig(name="alice", token_env="TEST_ALICE_TOKEN"),
-            CredentialConfig(name="bob", token_env="TEST_BOB_TOKEN", allowed_tools=[]),
+            CredentialConfig(
+                name="bob", token_env="TEST_BOB_TOKEN", allowed_tools=[], allowed_skills=[]
+            ),
         ],
     )
     alice = {"Authorization": "Bearer " + "a" * 40}
     bob = {"Authorization": "Bearer " + "b" * 40}
     with TestClient(create_app(settings)) as client:
         assert client.get("/v1/catalog").status_code == 401
-        assert client.get("/v1/catalog", headers=bob).json() == {"tools": [], "skills": []}
-        response = client.post("/v1/tasks", headers=alice, json={"task": "版本简报"})
+        assert client.get("/v1/catalog", headers=bob).json() == {
+            "tools": [],
+            "skills": [],
+            "workflows": [],
+        }
+        response = client.post(
+            "/v1/tasks", headers=alice, json={"task": "版本简报", "workflow": "version_brief"}
+        )
         task_id = response.json()["task_id"]
         wait_for_task(client, task_id, alice)
         assert client.get(f"/v1/tasks/{task_id}", headers=bob).status_code == 404

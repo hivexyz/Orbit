@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from orbit.agent.context import ExecutionContext
 
 
-class Skill(ABC):
+class Workflow(ABC):
     name: str
     description: str
     required_tools: tuple[str, ...]
@@ -24,9 +24,9 @@ class Skill(ABC):
     async def run(self, context: ExecutionContext, arguments: dict[str, Any]) -> ToolResult: ...
 
     def validate_completion(self, output: Any, arguments: dict[str, Any]) -> list[str]:
-        """默认校验输出契约；业务 Skill 可覆盖此方法增加任务完成条件。"""
+        """默认校验输出契约；业务 Workflow 可覆盖此方法增加任务完成条件。"""
         return (
-            ["Skill 输出不符合 schema"]
+            ["Workflow 输出不符合 schema"]
             if any(Draft202012Validator(self.output_schema).iter_errors(output))
             else []
         )

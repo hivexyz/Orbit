@@ -4,6 +4,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from orbit.config.models import ToolConfig
+from orbit.domain.harness import HARNESS_TOOL_NAMES
 from orbit.domain.models import ToolResult
 
 
@@ -16,7 +17,7 @@ class Tool(ABC):
         # 不在错误信息里回显实际参数，避免 schema 异常泄露凭据或业务数据。
         return [
             f"参数 {'.'.join(map(str, error.path)) or '<root>'} 不符合 {error.validator} 约束"
-            for error in self._validator.iter_errors(payload)
+            for error in Draft202012Validator(self.config.input_schema).iter_errors(payload)
         ]
 
     @abstractmethod
@@ -30,6 +31,8 @@ class ToolRegistry:
 
     def register(self, tool: Tool) -> None:
         name = tool.config.name
+        if name in HARNESS_TOOL_NAMES:
+            raise ValueError(f"工具 {name} 与内置会话操作冲突")
         if name in self._tools:
             raise ValueError(f"工具 {name} 已注册")
         self._tools[name] = tool

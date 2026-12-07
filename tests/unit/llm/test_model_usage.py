@@ -7,7 +7,7 @@ from orbit.agent.engine import Agent
 from orbit.config.models import PlannerConfig
 from orbit.domain.models import TaskRequest
 from orbit.llm.openai import OpenAIPlanner
-from orbit.skills.registry import SkillRegistry
+from orbit.workflows.registry import WorkflowRegistry
 
 
 async def test_concurrent_model_usage_is_isolated_per_task(make_context):
@@ -24,7 +24,7 @@ async def test_concurrent_model_usage_is_isolated_per_task(make_context):
         )
 
     planner = OpenAIPlanner(PlannerConfig(), "test-key", transport=httpx.MockTransport(respond))
-    agent = Agent(planner, SkillRegistry())
+    agent = Agent(planner, WorkflowRegistry())
     first, second = make_context(), make_context()
     try:
         results = await asyncio.gather(

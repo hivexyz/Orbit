@@ -1,0 +1,4 @@
+interface:
+  display_name: "运行版本简报"
+  short_description: "查询当前 Python 运行环境版本并输出准确简报与适用范围"
+  default_prompt: "使用 $version-brief 查询 Python 运行版本。"

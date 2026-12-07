@@ -50,6 +50,7 @@ class Finalizer:
             completed_steps_total=memory.completed_total,
             unfinished=unfinished,
             usage=budget.snapshot(),
+            activated_skills=list(memory.active_skills),
         )
         bound_report(result.report, memory.config.max_report_bytes)
         if not completed and result.output is None:

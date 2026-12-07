@@ -1,7 +1,6 @@
-"""业务流程公开接口。"""
+"""符合 Agent Skills 格式的文档发现、加载和资源操作。"""
 
-from orbit.skills.base import Skill
-from orbit.skills.builtins import MetricBriefSkill, VersionBriefSkill
-from orbit.skills.registry import SkillRegistry
+from orbit.skills.catalog import SkillCatalog
+from orbit.skills.models import ActiveSkill, SkillDefinition, SkillError, SkillMetadata
 
-__all__ = ["Skill", "SkillRegistry", "VersionBriefSkill", "MetricBriefSkill"]
+__all__ = ["SkillCatalog", "SkillDefinition", "SkillMetadata", "ActiveSkill", "SkillError"]

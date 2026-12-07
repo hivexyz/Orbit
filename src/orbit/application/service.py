@@ -10,18 +10,22 @@ from typing import Any
 from orbit.agent.context import ExecutionContext
 from orbit.agent.engine import Agent
 from orbit.application.factory import build_tools
+from orbit.application.harness import Harness
 from orbit.config.environment import environment_value
 from orbit.config.settings import Settings
 from orbit.domain.models import Error, Principal, TaskRecord, TaskRequest, TaskStatus
 from orbit.llm.base import Planner
+from orbit.llm.harness_openai import OpenAISessionModel
 from orbit.llm.openai import OpenAIPlanner
 from orbit.llm.rules import RulePlanner
+from orbit.llm.session import PlannerSessionModel
 from orbit.security.auth import Authenticator
 from orbit.security.redaction import Redactor
-from orbit.skills.builtins import MetricBriefSkill, VersionBriefSkill
-from orbit.skills.registry import SkillRegistry
+from orbit.skills.catalog import SkillCatalog
 from orbit.storage.sqlite import TaskStore, TraceLimitExceeded
 from orbit.tools.base import ToolRegistry
+from orbit.workflows.builtins import MetricBriefWorkflow, VersionBriefWorkflow
+from orbit.workflows.registry import WorkflowRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +36,8 @@ class TaskService:
         settings: Settings,
         *,
         registry: ToolRegistry | None = None,
-        skills: SkillRegistry | None = None,
+        workflows: WorkflowRegistry | None = None,
+        skills: SkillCatalog | None = None,
     ) -> None:
         self.settings = settings
         self.auth = Authenticator(settings.auth)
@@ -52,12 +57,29 @@ class TaskService:
             planner = RulePlanner(settings.planner)
         self.redactor = Redactor(secrets)
         self.registry = registry or build_tools(settings)
-        skill_registry = skills or SkillRegistry()
+        workflow_registry = workflows or WorkflowRegistry()
+        if workflows is None:
+            workflow_registry.register(VersionBriefWorkflow())
+            workflow_registry.register(MetricBriefWorkflow())
+        skill_catalog = skills or SkillCatalog(settings.skills)
         if skills is None:
-            skill_registry.register(VersionBriefSkill())
-            skill_registry.register(MetricBriefSkill())
-        self.agent = Agent(planner, skill_registry)
+            skill_catalog.discover()
+        self.agent = Agent(planner, workflow_registry, skills=skill_catalog)
         self.store = TaskStore(settings.runtime, self.redactor)
+        self._execution_slots = asyncio.Semaphore(settings.runtime.concurrency)
+        self.harness = Harness(
+            settings,
+            model=OpenAISessionModel(settings.planner, key)
+            if settings.planner.kind == "openai"
+            else PlannerSessionModel(planner),
+            registry=self.registry,
+            skills=skill_catalog,
+            ledger=self.store,
+            redactor=self.redactor,
+            principal_resolver=self.auth.principal,
+            owns_model=settings.planner.kind == "openai",
+            execution_slots=self._execution_slots,
+        )
         self._workers: list[asyncio.Task[None]] = []
         self._active: dict[str, asyncio.Task[None]] = {}
         self._contexts: dict[str, ExecutionContext] = {}
@@ -70,12 +92,13 @@ class TaskService:
 
     @property
     def ready(self) -> bool:
-        return self._started and not self._stopping and not self._unhealthy
+        return self._started and not self._stopping and not self._unhealthy and self.harness.ready
 
     async def start(self) -> None:
         try:
             await self.store.open()
             recovered = await self.store.recover()
+            await self.harness.start()
             if recovered:
                 logger.warning("已标记 %s 个中断任务", recovered)
             self._workers = [
@@ -93,6 +116,10 @@ class TaskService:
         self._stopping = True
         self._wake.set()
         self._shutdown.set()
+        try:
+            await self.harness.stop()
+        except Exception as exc:
+            logger.error("会话运行时清理失败：%s", type(exc).__name__)
         if self._workers:
             _, pending = await asyncio.wait(
                 self._workers, timeout=self.settings.runtime.shutdown_grace_seconds
@@ -161,7 +188,7 @@ class TaskService:
                         pass
                     continue
                 execution = asyncio.create_task(
-                    self._execute(record), name=f"orbit-task-{record.task_id}"
+                    self._execute_with_slot(record), name=f"orbit-task-{record.task_id}"
                 )
                 self._active[record.task_id] = execution
                 try:
@@ -176,6 +203,10 @@ class TaskService:
         except Exception as exc:
             self._unhealthy = True
             logger.error("任务 Worker 退出：%s", type(exc).__name__)
+
+    async def _execute_with_slot(self, record: TaskRecord) -> None:
+        async with self._execution_slots:
+            await self._execute(record)
 
     async def _execute(self, record: TaskRecord) -> None:
         current = await self.store.get(record.task_id)

@@ -1,7 +1,7 @@
 from orbit.agent.engine import Agent
 from orbit.config.models import MemoryConfig, ToolConfig
 from orbit.domain.models import Action, Principal, TaskRequest, ToolResult
-from orbit.skills.registry import SkillRegistry
+from orbit.workflows.registry import WorkflowRegistry
 from tests.support.planners import ScriptPlanner
 from tests.support.tools import StubTool
 
@@ -29,7 +29,7 @@ async def test_prompt_budget_includes_task_and_catalog_and_can_trim_history(make
             ToolResult(ok=True, output={"text": "x" * 1500}),
         )
     request = TaskRequest(task="任务描述" * 30)
-    agent = Agent(planner, SkillRegistry())
+    agent = Agent(planner, WorkflowRegistry())
     action = await agent._next_action(request, {"tools": [], "skills": []}, context)
     assert action.kind == "final"
     assert context.budget.snapshot().model_calls == 1

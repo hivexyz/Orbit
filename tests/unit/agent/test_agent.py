@@ -9,8 +9,8 @@ from orbit.domain.models import Action, Principal, TaskRequest, ToolResult
 from orbit.llm.base import PlanningError
 from orbit.llm.openai import OpenAIPlanner
 from orbit.llm.rules import RulePlanner
-from orbit.skills.builtins import VersionBriefSkill
-from orbit.skills.registry import SkillRegistry
+from orbit.workflows.builtins import VersionBriefWorkflow
+from orbit.workflows.registry import WorkflowRegistry
 from tests.support.planners import ScriptPlanner
 from tests.support.tools import StubTool
 
@@ -25,7 +25,7 @@ async def test_agent_preserves_success_at_last_tool_budget(make_context):
                 Action(kind="final", answer="已完成查询"),
             ]
         ),
-        SkillRegistry(),
+        WorkflowRegistry(),
     )
     result = await agent.execute(TaskRequest(task="查询"), context)
     assert result.ok is True
@@ -42,7 +42,7 @@ async def test_agent_final_cannot_hide_failed_tool(make_context):
                 Action(kind="final", answer="任务成功"),
             ]
         ),
-        SkillRegistry(),
+        WorkflowRegistry(),
     )
     result = await agent.execute(TaskRequest(task="查询"), make_context(tool))
     assert result.ok is False
@@ -51,14 +51,14 @@ async def test_agent_final_cannot_hide_failed_tool(make_context):
 
 async def test_agent_supports_explicit_tool_without_model(make_context):
     tool = StubTool()
-    agent = Agent(ScriptPlanner([]), SkillRegistry())
+    agent = Agent(ScriptPlanner([]), WorkflowRegistry())
     result = await agent.execute(TaskRequest(task="查询", tool="sample"), make_context(tool))
     assert result.output == {"value": 42}
 
 
 async def test_agent_rejects_unavailable_skill(make_context):
-    skills = SkillRegistry()
-    skills.register(VersionBriefSkill())
+    skills = WorkflowRegistry()
+    skills.register(VersionBriefWorkflow())
     agent = Agent(ScriptPlanner([]), skills)
     result = await agent.execute(TaskRequest(task="版本", skill="version_brief"), make_context())
     assert result.error.code == "SKILL_UNAVAILABLE"
@@ -73,9 +73,9 @@ async def test_rule_planner_rejects_ambiguous_routes():
 
 
 def test_agent_catalog_filters_tools_by_principal(make_context):
-    agent = Agent(ScriptPlanner([]), SkillRegistry())
+    agent = Agent(ScriptPlanner([]), WorkflowRegistry())
     context = make_context(StubTool(), Principal(name="limited", allowed_tools=[]))
-    assert agent.catalog(context) == {"tools": [], "skills": []}
+    assert agent.catalog(context) == {"tools": [], "skills": [], "workflows": []}
 
 
 async def test_openai_planner_uses_structured_http_action():

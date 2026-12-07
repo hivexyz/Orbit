@@ -2,10 +2,14 @@ name: CI
 on: [push, pull_request]
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ['3.11', '3.12']
+    env:
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -13,7 +17,32 @@ jobs:
           version: '0.11.16'
           python-version: ${{ matrix.python-version }}
       - run: uv sync --locked
+      - name: Enable Windows symlink tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -Force | Out-Null
+          New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -Name AllowDevelopmentWithoutDevLicense -Value 1 -PropertyType DWord -Force | Out-Null
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
-      - run: uv run pytest --cov=orbit --cov-report=term-missing
+      - run: uv run pytest --cov=orbit --cov-report=term-missing --junitxml=test-results.xml
+      - run: uv build
+      - name: Verify installed wheel outside the checkout
+        shell: bash
+        run: |
+          uv venv --python '${{ matrix.python-version }}' wheel-check
+          if [ "$RUNNER_OS" = 'Windows' ]; then
+            orbit_check_python="$GITHUB_WORKSPACE/wheel-check/Scripts/python.exe"
+          else
+            orbit_check_python="$GITHUB_WORKSPACE/wheel-check/bin/python"
+          fi
+          uv export --quiet --locked --no-dev --no-emit-project --no-hashes --format requirements-txt --output-file "$RUNNER_TEMP/orbit-wheel-constraints.txt"
+          uv pip install --python "$orbit_check_python" --constraint "$RUNNER_TEMP/orbit-wheel-constraints.txt" dist/*.whl
+          cd "$RUNNER_TEMP"
+          "$orbit_check_python" -I "$GITHUB_WORKSPACE/tests/support/verify_wheel.py"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ matrix.os }}-${{ matrix.python-version }}
+          path: test-results.xml

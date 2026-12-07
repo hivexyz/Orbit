@@ -2,22 +2,22 @@
 
 from jsonschema import Draft202012Validator
 
-from orbit.skills.base import Skill
+from orbit.workflows.base import Workflow
 
 
-class SkillRegistry:
+class WorkflowRegistry:
     def __init__(self) -> None:
-        self._skills: dict[str, Skill] = {}
+        self._skills: dict[str, Workflow] = {}
 
-    def register(self, skill: Skill) -> None:
+    def register(self, skill: Workflow) -> None:
         if skill.name in self._skills:
-            raise ValueError(f"Skill {skill.name} 已注册")
+            raise ValueError(f"Workflow {skill.name} 已注册")
         Draft202012Validator.check_schema(skill.input_schema)
         Draft202012Validator.check_schema(skill.output_schema)
         self._skills[skill.name] = skill
 
-    def get(self, name: str) -> Skill:
+    def get(self, name: str) -> Workflow:
         return self._skills[name]
 
-    def list(self) -> list[Skill]:
+    def list(self) -> list[Workflow]:
         return list(self._skills.values())

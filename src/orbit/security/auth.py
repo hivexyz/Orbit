@@ -27,6 +27,7 @@ class Authenticator:
                         name=item.name,
                         allowed_tools=item.allowed_tools,
                         allow_writes=item.allow_writes,
+                        allowed_skills=item.allowed_skills,
                     ),
                 )
             )

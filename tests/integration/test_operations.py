@@ -3,9 +3,9 @@ from orbit.config.models import PlannerConfig
 from orbit.domain.models import TaskRequest, TaskStatus, ToolResult
 from orbit.llm.rules import RulePlanner
 from orbit.security.redaction import Redactor
-from orbit.skills.base import Skill
-from orbit.skills.registry import SkillRegistry
 from orbit.storage.sqlite import TaskStore
+from orbit.workflows.base import Workflow
+from orbit.workflows.registry import WorkflowRegistry
 
 
 async def test_task_list_uses_owner_scoped_cursor(settings):
@@ -40,7 +40,7 @@ async def test_retention_prunes_only_terminal_tasks(settings):
 
 
 async def test_agent_rejects_invalid_skill_output(make_context):
-    class InvalidOutputSkill(Skill):
+    class InvalidOutputSkill(Workflow):
         name = "invalid_output"
         description = "测试输出契约"
         required_tools = ()
@@ -50,9 +50,9 @@ async def test_agent_rejects_invalid_skill_output(make_context):
         async def run(self, context, arguments):
             return ToolResult(ok=True, output={"unexpected": "value"})
 
-    skills = SkillRegistry()
+    skills = WorkflowRegistry()
     skills.register(InvalidOutputSkill())
-    result = await Agent(RulePlanner(PlannerConfig()), skills).run_skill(
+    result = await Agent(RulePlanner(PlannerConfig()), skills).run_workflow(
         make_context(), "invalid_output", {}
     )
     assert result.error.code == "SKILL_OUTPUT_INVALID"

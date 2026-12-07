@@ -1,12 +1,11 @@
 """SQLite 任务账本：状态与结束事件原子提交，服务重启不会重放运行中的写操作。"""
 
 import asyncio
-import fcntl
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any
 from uuid import uuid4
 
 import aiosqlite
@@ -26,6 +25,8 @@ from orbit.domain.models import (
     utc_now,
 )
 from orbit.domain.reports import bound_report
+from orbit.platform.environment import restrict_file
+from orbit.platform.locking import ProcessFileLock
 from orbit.security.redaction import Redactor
 
 
@@ -47,18 +48,17 @@ class TaskStore:
         self.redactor = redactor
         self._connection: aiosqlite.Connection | None = None
         self._lock = asyncio.Lock()
-        self._lease: TextIO | None = None
+        self._lease: ProcessFileLock | None = None
 
     async def open(self) -> None:
         path = Path(self.config.database)
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._lease = await asyncio.to_thread(open, str(path) + ".lock", "a+", encoding="utf-8")
-        await asyncio.to_thread(Path(self._lease.name).chmod, 0o600)
+        self._lease = ProcessFileLock(Path(str(path) + ".lock"))
         try:
             # SQLite 后端采用单服务实例；第二个进程启动失败，避免错误恢复其他实例的任务。
-            fcntl.flock(self._lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self._lease.acquire()
             self._connection = await aiosqlite.connect(path, isolation_level=None)
-            await asyncio.to_thread(path.chmod, 0o600)
+            await asyncio.to_thread(restrict_file, path)
             self._connection.row_factory = aiosqlite.Row
             await self._connection.execute("PRAGMA journal_mode=WAL")
             await self._connection.execute("PRAGMA foreign_keys=ON")
@@ -111,15 +111,16 @@ class TaskStore:
             await self._connection.close()
             self._connection = None
         if self._lease is not None:
-            self._lease.close()
+            self._lease.release()
             self._lease = None
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[aiosqlite.Connection]:
         assert self._connection is not None
         async with self._lock:
-            await self._connection.execute("BEGIN IMMEDIATE")
             try:
+                # BEGIN 的线程操作也可能在取消后完成，必须纳入同一回滚保护范围。
+                await self._connection.execute("BEGIN IMMEDIATE")
                 yield self._connection
                 await self._connection.commit()
             except BaseException:
@@ -158,7 +159,15 @@ class TaskStore:
                 )
                 existing = await cursor.fetchone()
                 if existing:
-                    if existing["request"] != serialized:
+                    normalized = json.dumps(
+                        TaskRequest.model_validate_json(existing["request"]).model_dump(
+                            mode="json"
+                        ),
+                        sort_keys=True,
+                        ensure_ascii=False,
+                        allow_nan=False,
+                    )
+                    if normalized != serialized:
                         raise IdempotencyConflict
                     return self._record(existing), False
             cursor = await connection.execute("SELECT COUNT(*) FROM tasks WHERE status='pending'")
@@ -420,6 +429,7 @@ class TaskStore:
         step: int = 0,
         call_id: str | None = None,
         skill: str | None = None,
+        workflow: str | None = None,
         tool: str | None = None,
     ) -> None:
         async with self.transaction() as connection:
@@ -431,6 +441,7 @@ class TaskStore:
                 step=step,
                 call_id=call_id,
                 skill=skill,
+                workflow=workflow,
                 tool=tool,
             )
 

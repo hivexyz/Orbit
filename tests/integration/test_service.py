@@ -31,6 +31,7 @@ async def test_service_runs_real_metric_workflow(settings):
             Principal(name="local"),
             TaskRequest(
                 task="指标简报",
+                workflow="metric_brief",
                 inputs={"path": "examples/data/metrics.csv"},
             ),
         )

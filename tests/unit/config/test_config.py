@@ -1,8 +1,13 @@
+import os
 import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
+from orbit.config import settings as settings_module
 from orbit.config.environment import environment_value
 from orbit.config.models import AuthConfig, PlannerConfig, ToolConfig
 from orbit.config.settings import Settings
@@ -46,16 +51,46 @@ def test_tool_config_requires_all_positional_arguments(tmp_path):
 
 def test_settings_resolves_paths_relative_to_config(settings):
     assert settings.tools[0].command[0] == sys.executable
-    assert settings.tools[0].workdir.endswith("/Orbit")
-    assert settings.tools[1].allowed_paths[0].endswith("/examples/data")
+    root = Path(__file__).parents[3].resolve()
+    assert Path(settings.tools[0].workdir) == root
+    assert Path(settings.tools[1].allowed_paths[0]) == root / "examples/data"
 
 
 @pytest.mark.parametrize("content", ["[]", "tools: []\nunknown: true", "tools: [{name: bad}]"])
 def test_settings_load_rejects_invalid_files(tmp_path, content):
     source = tmp_path / "orbit.yaml"
-    source.write_text(content)
+    source.write_text(content, encoding="utf-8")
     with pytest.raises((ValueError, ValidationError)):
         Settings.load(source)
+
+
+@pytest.mark.parametrize("suffix", [".bat", ".CMD"])
+def test_settings_windows_rejects_implicit_shell_entrypoint(tmp_path, monkeypatch, suffix):
+    command = tmp_path / ("tool" + suffix)
+    command.touch()
+    config = tmp_path / "orbit.yaml"
+
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "tools": [
+                    {
+                        "name": "sample",
+                        "description": "CLI",
+                        "kind": "cli",
+                        "command": [str(command)],
+                        "workdir": str(tmp_path),
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        settings_module, "os", SimpleNamespace(name="nt", access=lambda *args: True, X_OK=os.X_OK)
+    )
+    with pytest.raises(ValueError, match="隐式使用 shell"):
+        Settings.load(config)
 
 
 def test_environment_value_requires_defined_named_variable(monkeypatch):

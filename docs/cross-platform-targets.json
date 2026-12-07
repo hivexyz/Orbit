@@ -1,0 +1,333 @@
+{
+  "scope_type": "non_diff",
+  "LANG": "python",
+  "EXEC_SOURCE": "",
+  "TARGETS": [
+    {
+      "file_path": "src/orbit/storage/sqlite.py",
+      "target_type": "method",
+      "symbol": "TaskStore.open",
+      "locator": {
+        "class": "TaskStore",
+        "line": 53
+      },
+      "source": "explicit",
+      "reason": "当前跨平台任务的文件锁、进程生命周期、路径或Docker边界",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/storage/sqlite.py",
+      "target_type": "method",
+      "symbol": "TaskStore.close",
+      "locator": {
+        "class": "TaskStore",
+        "line": 109
+      },
+      "source": "explicit",
+      "reason": "当前跨平台任务的文件锁、进程生命周期、路径或Docker边界",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/cli.py",
+      "target_type": "method",
+      "symbol": "CLITool._resolve_argument_path",
+      "locator": {
+        "class": "CLITool",
+        "line": 42
+      },
+      "source": "explicit",
+      "reason": "当前跨平台任务的文件锁、进程生命周期、路径或Docker边界",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/cli.py",
+      "target_type": "method",
+      "symbol": "CLITool._environment",
+      "locator": {
+        "class": "CLITool",
+        "line": 45
+      },
+      "source": "explicit",
+      "reason": "当前跨平台任务的文件锁、进程生命周期、路径或Docker边界",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/cli.py",
+      "target_type": "method",
+      "symbol": "CLITool.execute",
+      "locator": {
+        "class": "CLITool",
+        "line": 53
+      },
+      "source": "explicit",
+      "reason": "当前跨平台任务的文件锁、进程生命周期、路径或Docker边界",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/docker.py",
+      "target_type": "method",
+      "symbol": "DockerCLIBackend.__init__",
+      "locator": {
+        "class": "DockerCLIBackend",
+        "line": 47
+      },
+      "source": "explicit",
+      "reason": "当前跨平台任务的文件锁、进程生命周期、路径或Docker边界",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/docker.py",
+      "target_type": "method",
+      "symbol": "DockerCLIBackend.command",
+      "locator": {
+        "class": "DockerCLIBackend",
+        "line": 87
+      },
+      "source": "explicit",
+      "reason": "当前跨平台任务的文件锁、进程生命周期、路径或Docker边界",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/docker.py",
+      "target_type": "method",
+      "symbol": "DockerCLIBackend.execute",
+      "locator": {
+        "class": "DockerCLIBackend",
+        "line": 179
+      },
+      "source": "explicit",
+      "reason": "当前跨平台任务的文件锁、进程生命周期、路径或Docker边界",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/tools/docker.py",
+      "target_type": "method",
+      "symbol": "DockerCLIBackend._cleanup",
+      "locator": {
+        "class": "DockerCLIBackend",
+        "line": 221
+      },
+      "source": "explicit",
+      "reason": "当前跨平台任务的文件锁、进程生命周期、路径或Docker边界",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/config/settings.py",
+      "target_type": "method",
+      "symbol": "Settings.load",
+      "locator": {
+        "class": "Settings",
+        "line": 37
+      },
+      "source": "explicit",
+      "reason": "当前跨平台任务的文件锁、进程生命周期、路径或Docker边界",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/config/settings.py",
+      "target_type": "method",
+      "symbol": "Settings.resolve_path",
+      "locator": {
+        "class": "Settings",
+        "line": 71
+      },
+      "source": "explicit",
+      "reason": "当前跨平台任务的文件锁、进程生命周期、路径或Docker边界",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/docker.py",
+      "target_type": "function",
+      "symbol": "docker_endpoint",
+      "locator": {
+        "class": null,
+        "line": 8
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/docker.py",
+      "target_type": "function",
+      "symbol": "container_user",
+      "locator": {
+        "class": null,
+        "line": 24
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/windows_job.py",
+      "target_type": "method",
+      "symbol": "WindowsJob.__init__",
+      "locator": {
+        "class": "WindowsJob",
+        "line": 48
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/windows_job.py",
+      "target_type": "method",
+      "symbol": "WindowsJob.assign",
+      "locator": {
+        "class": "WindowsJob",
+        "line": 81
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/windows_job.py",
+      "target_type": "method",
+      "symbol": "WindowsJob.close",
+      "locator": {
+        "class": "WindowsJob",
+        "line": 93
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/processes.py",
+      "target_type": "method",
+      "symbol": "ProcessTree.__init__",
+      "locator": {
+        "class": "ProcessTree",
+        "line": 15
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/processes.py",
+      "target_type": "method",
+      "symbol": "ProcessTree.close",
+      "locator": {
+        "class": "ProcessTree",
+        "line": 19
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/processes.py",
+      "target_type": "method",
+      "symbol": "ProcessTree.wait_discard_output",
+      "locator": {
+        "class": "ProcessTree",
+        "line": 32
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/processes.py",
+      "target_type": "function",
+      "symbol": "spawn_process_tree",
+      "locator": {
+        "class": null,
+        "line": 44
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/processes.py",
+      "target_type": "function",
+      "symbol": "finish_cleanup",
+      "locator": {
+        "class": null,
+        "line": 93
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/locking.py",
+      "target_type": "method",
+      "symbol": "ProcessFileLock.__init__",
+      "locator": {
+        "class": "ProcessFileLock",
+        "line": 11
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/locking.py",
+      "target_type": "method",
+      "symbol": "ProcessFileLock.acquire",
+      "locator": {
+        "class": "ProcessFileLock",
+        "line": 18
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/locking.py",
+      "target_type": "method",
+      "symbol": "ProcessFileLock.release",
+      "locator": {
+        "class": "ProcessFileLock",
+        "line": 32
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/windows_worker.py",
+      "target_type": "function",
+      "symbol": "main",
+      "locator": {
+        "class": null,
+        "line": 7
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/environment.py",
+      "target_type": "function",
+      "symbol": "child_environment",
+      "locator": {
+        "class": null,
+        "line": 8
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    },
+    {
+      "file_path": "src/orbit/platform/environment.py",
+      "target_type": "function",
+      "symbol": "restrict_file",
+      "locator": {
+        "class": null,
+        "line": 34
+      },
+      "source": "explicit",
+      "reason": "跨平台系统资源适配与异常回收",
+      "hunks": []
+    }
+  ],
+  "diff_context": null,
+  "fallback_notes": "本次仅覆盖平台资源及直接调用链；保留原有业务变更。新增平台模块已按实际 AST 行号补充。"
+}

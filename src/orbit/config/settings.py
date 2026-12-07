@@ -7,7 +7,8 @@ from pathlib import Path
 import yaml
 from pydantic import Field, PrivateAttr, model_validator
 
-from orbit.config.models import AuthConfig, PlannerConfig, RuntimeConfig, ToolConfig
+from orbit.config.models import AuthConfig, PlannerConfig, RuntimeConfig, SkillsConfig, ToolConfig
+from orbit.domain.harness import HARNESS_TOOL_NAMES
 from orbit.domain.models import Model
 
 
@@ -16,6 +17,7 @@ class Settings(Model):
     auth: AuthConfig = Field(default_factory=AuthConfig)
     planner: PlannerConfig = Field(default_factory=PlannerConfig)
     tools: list[ToolConfig] = Field(default_factory=list)
+    skills: SkillsConfig = Field(default_factory=SkillsConfig)
     _config_dir: Path = PrivateAttr(default_factory=Path.cwd)
 
     @model_validator(mode="after")
@@ -23,6 +25,8 @@ class Settings(Model):
         names = [tool.name for tool in self.tools]
         if len(names) != len(set(names)):
             raise ValueError("工具名称不能重复")
+        if set(names) & HARNESS_TOOL_NAMES:
+            raise ValueError("工具名称与内置 Skill 操作冲突")
         for credential in self.auth.credentials:
             unknown = set(credential.allowed_tools) - set(names) - {"*", "metric_summary"}
             if unknown:
@@ -40,6 +44,10 @@ class Settings(Model):
         settings = cls.model_validate(raw)
         settings._config_dir = source.parent
         settings.runtime.database = str(settings.resolve_path(settings.runtime.database))
+        settings.skills.directories = [
+            str((settings._config_dir / Path(path).expanduser()).resolve())
+            for path in settings.skills.directories
+        ]
         for tool in settings.tools:
             if tool.kind == "cli":
                 tool.workdir = str(settings.resolve_path(tool.workdir or "."))
@@ -50,6 +58,10 @@ class Settings(Model):
                     raise ValueError("可执行文件必须使用绝对路径或 ${PYTHON}")
                 if not Path(tool.command[0]).is_file() or not os.access(tool.command[0], os.X_OK):
                     raise ValueError(f"工具 {tool.name} 的可执行文件不可用")
+                if os.name == "nt" and Path(tool.command[0]).suffix.lower() in {".bat", ".cmd"}:
+                    raise ValueError(
+                        "Windows CLI 请配置 exe 和明确脚本参数，批处理会隐式使用 shell"
+                    )
                 if not Path(tool.workdir).is_dir():
                     raise ValueError(f"工具 {tool.name} 的 workdir 不存在")
                 tool.allowed_paths = [str(settings.resolve_path(p)) for p in tool.allowed_paths]

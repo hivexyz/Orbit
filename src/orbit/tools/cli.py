@@ -1,14 +1,14 @@
-"""受信任 CLI 的执行后端：固定 argv、最小环境、限量读取及进程组清理。"""
+"""受信任 CLI 的执行后端：固定 argv、最小环境、限量读取及跨平台进程树清理。"""
 
 import asyncio
-import contextlib
 import json
 import os
-import signal
 from pathlib import Path
 from typing import Any
 
 from orbit.domain.models import ToolResult
+from orbit.platform.environment import child_environment
+from orbit.platform.processes import finish_cleanup, spawn_process_tree
 from orbit.tools.base import Tool
 
 
@@ -44,7 +44,7 @@ class CLITool(Tool):
 
     def _environment(self) -> dict[str, str]:
         # 不继承宿主的全部环境，尤其是代理配置、加载器变量及无关云凭据。
-        env = {"PATH": os.defpath, "LANG": "C.UTF-8", "PYTHONIOENCODING": "utf-8"}
+        env = child_environment()
         for key in self.config.env_allowlist + self.config.secret_env_keys:
             if key in os.environ:
                 env[key] = os.environ[key]
@@ -61,19 +61,15 @@ class CLITool(Tool):
                     else str(value)
                 )
         try:
-            process = await asyncio.create_subprocess_exec(
-                *self.config.command,
-                *arguments,
+            tree = await spawn_process_tree(
+                [*self.config.command, *arguments],
                 cwd=self.config.workdir,
                 env=self._environment(),
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,
-                limit=min(self.config.output_max_bytes, 65536),
+                output_limit=min(self.config.output_max_bytes, 65536),
             )
         except OSError:
             return ToolResult.failure("CLI_START_FAILED", "工具进程无法启动")
+        process = tree.process
 
         captured = 0
 
@@ -113,9 +109,4 @@ class CLITool(Tool):
             return ToolResult.failure("OUTPUT_LIMIT", "工具输出超过配置上限")
         finally:
             # 连同派生子进程一起终止；取消和父进程提前退出也走同一清理路径。
-            for reader in readers:
-                reader.cancel()
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            await process.wait()
-            await asyncio.gather(*readers, return_exceptions=True)
+            await finish_cleanup(tree, readers=readers)

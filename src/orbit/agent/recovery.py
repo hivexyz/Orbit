@@ -26,7 +26,15 @@ class RecoveryPolicy:
     def decide(self, error: Error, *, writable: bool = False) -> RecoveryDecision:
         if writable:
             return RecoveryDecision(RecoveryKind.STOP, "写操作结果可能未知，请核对后再决定下一步。")
-        if error.code in {"INVALID_ARGUMENTS", "UNKNOWN_TOOL", "UNKNOWN_SKILL", "INVALID_ACTION"}:
+        if error.code in {
+            "INVALID_ARGUMENTS",
+            "UNKNOWN_TOOL",
+            "UNKNOWN_SKILL",
+            "UNKNOWN_WORKFLOW",
+            "INVALID_ACTION",
+            "SKILL_NOT_ACTIVE",
+            "SKILL_RESOURCE_NOT_FOUND",
+        }:
             return RecoveryDecision(
                 RecoveryKind.REPAIR, "根据目录和 schema 修正动作，参数需再次校验。"
             )

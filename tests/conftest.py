@@ -13,6 +13,19 @@ from tests.support.tools import RecordingTrace
 
 
 @pytest.fixture
+def make_symlink():
+    def create(link: Path, target: Path, *, directory: bool = False) -> None:
+        try:
+            link.symlink_to(target, target_is_directory=directory)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                pytest.skip("Windows 当前账户无符号链接权限，请启用开发者模式")
+            raise
+
+    return create
+
+
+@pytest.fixture
 def make_context():
     def build(tool=None, principal=None, max_steps=8, secrets=None, **options):
         registry = ToolRegistry()

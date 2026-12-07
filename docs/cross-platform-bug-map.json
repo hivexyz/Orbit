@@ -1,0 +1,98 @@
+{
+  "BUG_MAP": [
+    {
+      "id": "PLATFORM-LOCK",
+      "defect_type": "Other Type",
+      "scenario": "[defect-probing] Windows导入SDK不应因Unix模块缺失而失败",
+      "description": "存储模块顶层导入fcntl，使Windows上的服务与SDK入口不可导入",
+      "file_path": "src/orbit/storage/sqlite.py",
+      "target_func": "TaskStore.open",
+      "bug_range": "4,54-59",
+      "evidence": "用户明确要求跨平台；SDK导入TaskStore时执行顶层fcntl导入，Windows没有该模块，阻断启动。当前平台任务修改前的存量实现。",
+      "expect_outcome": "正确结果：Windows可导入并使用排他文件锁；当前结果：ModuleNotFoundError；验证：Windows CI导入SDK、同文件第二实例拒绝、释放后可重开。",
+      "severity": "P0",
+      "status": "dismissed",
+      "status_reason": "基线问题已在实现阶段修复，当前对应测试通过；不列为当前已确认缺陷。Windows 内核集成验证仍需 CI。",
+      "test_files": [
+        "tests/unit/platform/test_locking.py",
+        "tests/unit/storage/test_store.py"
+      ]
+    },
+    {
+      "id": "PLATFORM-PROCESS",
+      "defect_type": "Resource",
+      "scenario": "[defect-probing] Windows上的超时取消及父进程退出均应清理后代进程",
+      "description": "子进程清理无条件使用os.killpg和SIGKILL，Windows缺少该接口",
+      "file_path": "src/orbit/tools/cli.py",
+      "target_func": "CLITool.execute",
+      "bug_range": "68-73,119",
+      "evidence": "当前execute的finally无平台分支，Windows执行结束或取消时调用不存在的killpg；路径正常输入即可触发，进程树未受控。",
+      "expect_outcome": "正确结果：后代进程终止并回收；当前结果：AttributeError及子进程残留；验证：取消、超时、直接父进程先退出仍能清理持有stdout的后代。",
+      "severity": "P0",
+      "status": "dismissed",
+      "status_reason": "基线问题已在实现阶段修复，当前对应测试通过；不列为当前已确认缺陷。Windows 内核集成验证仍需 CI。",
+      "test_files": [
+        "tests/unit/platform/test_processes.py",
+        "tests/unit/platform/test_windows_job.py",
+        "tests/unit/platform/test_windows_worker.py",
+        "tests/unit/tools/test_cli_tool.py"
+      ]
+    },
+    {
+      "id": "PLATFORM-ENV",
+      "defect_type": "Business Gaps",
+      "scenario": "[defect-probing] Windows子进程保留必需系统环境且不继承未授权凭据",
+      "description": "最小环境只按Unix构造，缺少Windows所需SystemRoot和有效系统PATH",
+      "file_path": "src/orbit/tools/cli.py",
+      "target_func": "CLITool._environment",
+      "bug_range": "45-51",
+      "evidence": "Windows进程环境需要系统目录及SystemRoot，当前只提供os.defpath、LANG和UTF8变量，源函数没有Windows系统变量处理。",
+      "expect_outcome": "正确结果：SystemRoot与系统路径存在且额外secret缺失；验证：平台环境构建和Windows真实Python Unicode输出。",
+      "severity": "P1",
+      "status": "dismissed",
+      "status_reason": "基线问题已在实现阶段修复，当前对应测试通过；不列为当前已确认缺陷。Windows 内核集成验证仍需 CI。",
+      "test_files": [
+        "tests/unit/platform/test_environment.py",
+        "tests/unit/tools/test_cli_tool.py"
+      ]
+    },
+    {
+      "id": "PLATFORM-DOCKER-ENDPOINT",
+      "defect_type": "Boundary Errors",
+      "scenario": "[defect-probing] Windows可使用本机Docker named pipe且仍拒绝远程daemon",
+      "description": "Docker客户端只允许unix socket，拒绝Windows本机named pipe",
+      "file_path": "src/orbit/tools/docker.py",
+      "target_func": "DockerCLIBackend.__init__",
+      "bug_range": "69-78",
+      "evidence": "Windows本机Docker使用npipe连接，当前强制unix://；本机有效配置在初始化就被拒绝。",
+      "expect_outcome": "正确结果：接受Windows本机npipe，拒绝tcp/ssh和远程pipe；验证：端点平台分支。",
+      "severity": "P1",
+      "status": "dismissed",
+      "status_reason": "基线问题已在实现阶段修复，当前对应测试通过；不列为当前已确认缺陷。Windows 内核集成验证仍需 CI。",
+      "test_files": [
+        "tests/unit/platform/test_docker.py",
+        "tests/unit/tools/test_docker.py"
+      ]
+    },
+    {
+      "id": "PLATFORM-DOCKER-UID",
+      "defect_type": "Other Type",
+      "scenario": "[defect-probing] Windows宿主生成Linux容器命令不应调用缺失的getuid/getgid",
+      "description": "Docker命令组装无条件调用Unix用户ID接口",
+      "file_path": "src/orbit/tools/docker.py",
+      "target_func": "DockerCLIBackend.command",
+      "bug_range": "96,118",
+      "evidence": "Windows没有os.getuid/getgid，command对合法工具参数必然抛AttributeError；Docker部分为已有未跟踪源文件。",
+      "expect_outcome": "正确结果：Windows默认非root容器用户，保留Linux路径与挂载策略；验证：平台命令生成及宿主路径映射。",
+      "severity": "P1",
+      "status": "dismissed",
+      "status_reason": "基线问题已在实现阶段修复，当前对应测试通过；不列为当前已确认缺陷。Windows 内核集成验证仍需 CI。",
+      "test_files": [
+        "tests/unit/platform/test_docker.py",
+        "tests/unit/tools/test_docker.py"
+      ]
+    }
+  ],
+  "baseline": "before_cross_platform_refactor",
+  "native_windows_validation": "pending_ci"
+}

@@ -21,7 +21,11 @@ def test_task_reports_and_evidence_are_owner_scoped(settings, monkeypatch):
         task = client.post(
             "/v1/tasks",
             headers=alice,
-            json={"task": "指标简报", "inputs": {"path": "examples/data/metrics.csv"}},
+            json={
+                "task": "指标简报",
+                "workflow": "metric_brief",
+                "inputs": {"path": "examples/data/metrics.csv"},
+            },
         ).json()
         result = wait_for_task(client, task["task_id"], alice)
         assert result["report"]["completed"] is True

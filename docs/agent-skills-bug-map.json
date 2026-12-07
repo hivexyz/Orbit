@@ -1,0 +1,31 @@
+{
+  "BUG_MAP": [
+    {
+      "id": "S1",
+      "defect_type": "Boundary Errors",
+      "scenario": "[defect-probing] Marketplace 引用目录也必须计入全局扫描目录上限",
+      "description": "普通目录遍历有配额，但 Marketplace 引用目标没有共享配额",
+      "file_path": "src/orbit/skills/catalog.py",
+      "target_func": "SkillCatalog.discover / _marketplace",
+      "bug_range": "discover 的 visited 和 Marketplace references 循环",
+      "evidence": "当前 visited 是 discover 的局部集合，_marketplace 对每个引用直接注册，没有计入 max_directories",
+      "expect_outcome": "最多扫描配置数量的目录，并输出 SKILL_SCAN_LIMIT；用一个 manifest 和两个目标目录、max_directories=2 验证只加载一个目标",
+      "severity": "P1",
+      "status": "confirmed",
+      "fixed": true,
+      "regression": "tests/unit/skills/test_catalog.py::test_marketplace_targets_share_the_directory_scan_limit"
+    }
+  ],
+  "filtered_candidates": [
+    {
+      "location": "skills/resources.py",
+      "concern": "Skill 根目录在激活后被替换成指向外部的符号链接",
+      "reason": "当前检查已固定原规范化根路径，根目录重绑定会拒绝，回归验证此行为"
+    },
+    {
+      "location": "agent/memory.py",
+      "concern": "激活正文被普通观察裁剪策略删除",
+      "reason": "active_skills 已独立保护，窗口不足会明确停止，不作为当前缺陷"
+    }
+  ]
+}

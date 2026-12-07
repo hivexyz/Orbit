@@ -1,5 +1,6 @@
 """HTTP 层负责认证、输入边界和响应映射，任务执行交给独立服务。"""
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -9,11 +10,15 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
+from orbit import __version__
 from orbit.application.service import TaskService
 from orbit.config.settings import Settings
 from orbit.domain.models import Model, Principal, TaskRecord, TaskRequest, TaskStatus
 from orbit.entrypoints.middleware import BodyLimitMiddleware
+from orbit.entrypoints.sessions import install_session_routes
 from orbit.security.exceptions import AccessDenied
+from orbit.skills.models import SkillError
+from orbit.skills.resources import read_resource
 from orbit.storage.sqlite import IdempotencyConflict, QueueFull
 
 
@@ -34,7 +39,7 @@ def create_app(settings: Settings, *, service: TaskService | None = None) -> Fas
         finally:
             await runtime.stop()
 
-    app = FastAPI(title="Orbit", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="Orbit", version=__version__, lifespan=lifespan)
     app.add_middleware(
         BodyLimitMiddleware,
         max_bytes=settings.runtime.max_request_bytes,
@@ -58,6 +63,8 @@ def create_app(settings: Settings, *, service: TaskService | None = None) -> Fas
         except AccessDenied as exc:
             raise HTTPException(401, str(exc), headers={"WWW-Authenticate": "Bearer"}) from exc
 
+    install_session_routes(app, runtime.harness, principal)
+
     @app.get("/healthz")
     async def health() -> dict[str, str]:
         return {"status": "alive"}
@@ -72,6 +79,48 @@ def create_app(settings: Settings, *, service: TaskService | None = None) -> Fas
     @app.get("/v1/catalog")
     async def catalog(user: Annotated[Principal, Depends(principal)]) -> dict:
         return runtime.catalog(user)
+
+    @app.get("/v1/skills")
+    async def skills(user: Annotated[Principal, Depends(principal)]) -> dict:
+        return {"skills": runtime.agent.skill_runtime.visible(user, explicit=True)}
+
+    @app.get("/v1/skills/{name}")
+    async def skill_info(name: str, user: Annotated[Principal, Depends(principal)]) -> dict:
+        if name not in {
+            entry["name"] for entry in runtime.agent.skill_runtime.visible(user, explicit=True)
+        }:
+            raise HTTPException(404, "Skill 不存在")
+        try:
+            active = await asyncio.to_thread(runtime.agent.skills.activate, name)
+            return runtime.redactor.redact(active.model_dump(mode="json"))
+        except SkillError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.get("/v1/skills/{name}/resources")
+    async def skill_resource(
+        name: str,
+        path: str,
+        user: Annotated[Principal, Depends(principal)],
+        offset: Annotated[int, Query(ge=0)] = 0,
+        limit: Annotated[int, Query(ge=1, le=16384)] = 4096,
+    ) -> dict:
+        if name not in {
+            entry["name"] for entry in runtime.agent.skill_runtime.visible(user, explicit=True)
+        }:
+            raise HTTPException(404, "Skill 不存在")
+        try:
+            definition = runtime.agent.skills.get(name)
+            result = await asyncio.to_thread(
+                read_resource,
+                definition.root,
+                path,
+                runtime.settings.skills.max_file_bytes,
+                offset=offset,
+                limit=limit,
+            )
+            return runtime.redactor.redact(result)
+        except SkillError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.post("/v1/tasks", response_model=TaskRecord, status_code=202)
     async def submit(

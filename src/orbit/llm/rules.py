@@ -19,7 +19,8 @@ class RulePlanner(Planner):
     ) -> Action:
         if history:
             return Action(kind="final", answer="任务已完成")
-        allowed = {skill["name"] for skill in catalog["skills"]}
+        skill_names = {entry["name"] for entry in catalog.get("skills", [])}
+        allowed = skill_names | {workflow["name"] for workflow in catalog.get("workflows", [])}
         matches = [
             name
             for name, words in self.routes.items()
@@ -27,4 +28,11 @@ class RulePlanner(Planner):
         ]
         if len(matches) != 1:
             raise PlanningError("无法唯一确定任务流程，请显式指定 skill 或 tool")
-        return Action(kind="skill", name=matches[0], arguments=request.inputs)
+        kind = "skill" if matches[0] in skill_names else "workflow"
+        return Action.model_validate(
+            {
+                "kind": kind,
+                "name": matches[0],
+                "arguments": {} if kind == "skill" else request.inputs,
+            }
+        )

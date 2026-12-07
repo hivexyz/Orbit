@@ -6,13 +6,13 @@ import math
 from typing import TYPE_CHECKING, Any
 
 from orbit.domain.models import ToolResult
-from orbit.skills.base import Skill
+from orbit.workflows.base import Workflow
 
 if TYPE_CHECKING:
     from orbit.agent.context import ExecutionContext
 
 
-class VersionBriefSkill(Skill):
+class VersionBriefWorkflow(Workflow):
     name = "version_brief"
     description = "查询运行环境的 Python 版本并生成简报"
     required_tools = ("py_version",)
@@ -33,7 +33,7 @@ class VersionBriefSkill(Skill):
         return ToolResult(ok=True, output={"brief": f"当前运行环境：{result.output['text']}"})
 
 
-class MetricBriefSkill(Skill):
+class MetricBriefWorkflow(Workflow):
     name = "metric_brief"
     description = "读取公开模拟指标、计算汇总并生成带来源的简报"
     required_tools = ("metric_query", "metric_summary")

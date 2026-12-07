@@ -9,6 +9,7 @@ from uuid import uuid4
 from orbit.config.models import MemoryConfig
 from orbit.domain.models import Action, CompletedStep, Error, Evidence, ToolResult
 from orbit.domain.tokens import estimate_tokens
+from orbit.skills.models import ActiveSkill
 
 
 def _sources(value: Any, *, depth: int = 0) -> list[str]:
@@ -39,6 +40,7 @@ class ContextManager:
         self.recent: deque[dict[str, Any]] = deque(maxlen=self.config.keep_recent)
         self.issues: dict[str, Error] = {}
         self.recovery_hint: dict[str, Any] | None = None
+        self.active_skills: dict[str, ActiveSkill] = {}
         self._local_outputs: OrderedDict[str, tuple[Evidence, str]] = OrderedDict()
 
     def archive(
@@ -70,7 +72,8 @@ class ContextManager:
             self.recovery_hint = None
             self.issues.pop(key, None)
             ids = result.evidence_ids or ([result.evidence_id] if result.evidence_id else [])
-            self.complete(action.kind, action.name or "", ids)
+            if action.kind != "skill":
+                self.complete(action.kind, action.name or "", ids)
         elif result.error:
             self.issues[key] = result.error
         output = json.dumps(result.output, ensure_ascii=False, allow_nan=False)
@@ -94,7 +97,13 @@ class ContextManager:
             self.completed_total += 1
 
     def resolve_transient_issues(self) -> None:
-        repair_codes = ("INVALID_ARGUMENTS", "UNKNOWN_TOOL", "UNKNOWN_SKILL", "INVALID_ACTION")
+        repair_codes = (
+            "INVALID_ARGUMENTS",
+            "UNKNOWN_TOOL",
+            "UNKNOWN_SKILL",
+            "UNKNOWN_WORKFLOW",
+            "INVALID_ACTION",
+        )
         self.issues = {
             key: value for key, value in self.issues.items() if value.code not in repair_codes
         }
@@ -132,6 +141,7 @@ class ContextManager:
             "evidence_index": [item.model_dump() for item in self.evidence],
             "remaining_budget": remaining_budget,
             "recovery_hint": self.recovery_hint,
+            "active_skills": [skill.model_context() for skill in self.active_skills.values()],
         }
         # 先移除旧观察和索引预览，再减少摘要条目；原始记录继续保留在归档中。
         while estimate_tokens(payload) > limit:
@@ -148,5 +158,6 @@ class ContextManager:
             elif payload["recovery_hint"]:
                 payload["recovery_hint"] = None
             else:
-                raise ValueError("上下文预算不足以保留最小运行状态")
+                # 已激活的 Skill 指令不可静默裁剪，窗口不足时由执行器明确停止。
+                raise ValueError("上下文预算不足以保留已激活 Skill 和最小运行状态")
         return [payload]

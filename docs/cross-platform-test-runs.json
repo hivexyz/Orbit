@@ -1,0 +1,135 @@
+{
+  "workflow": "bits-unit-test-gen",
+  "scope": "cross_platform_adapters_and_direct_callers",
+  "convergence": "all_pass_reviewed",
+  "module_validation": [
+    {
+      "command": "uv run pytest tests/unit/platform/test_environment.py -q",
+      "exit_code": 0,
+      "failure_type": "all-pass",
+      "passed": 5,
+      "skipped": 0
+    },
+    {
+      "command": "uv run pytest tests/unit/platform/test_locking.py -q",
+      "exit_code": 0,
+      "failure_type": "all-pass",
+      "passed": 2,
+      "skipped": 0
+    },
+    {
+      "command": "uv run pytest tests/unit/platform/test_docker.py -q",
+      "exit_code": 0,
+      "failure_type": "all-pass",
+      "passed": 15,
+      "skipped": 0
+    },
+    {
+      "command": "uv run pytest tests/unit/platform/test_windows_job.py -q",
+      "exit_code": 0,
+      "failure_type": "all-pass",
+      "passed": 6,
+      "skipped": 0
+    },
+    {
+      "command": "uv run pytest tests/unit/platform/test_windows_worker.py -q",
+      "exit_code": 0,
+      "failure_type": "all-pass",
+      "passed": 5,
+      "skipped": 0
+    },
+    {
+      "command": "uv run pytest tests/unit/platform/test_processes.py -q",
+      "exit_code": 0,
+      "failure_type": "all-pass",
+      "passed": 8,
+      "skipped": 1
+    },
+    {
+      "command": "uv run pytest tests/unit/tools/test_cli_tool.py -q",
+      "exit_code": 0,
+      "failure_type": "all-pass",
+      "passed": 15,
+      "skipped": 0
+    },
+    {
+      "command": "uv run pytest tests/unit/config/test_config.py -q",
+      "exit_code": 0,
+      "failure_type": "all-pass",
+      "passed": 15,
+      "skipped": 0
+    },
+    {
+      "command": "uv run pytest tests/unit/tools/test_docker.py -q",
+      "exit_code": 0,
+      "failure_type": "all-pass",
+      "passed": 3,
+      "skipped": 0
+    },
+    {
+      "command": "uv run pytest tests/unit/storage/test_store.py -q",
+      "exit_code": 0,
+      "failure_type": "all-pass",
+      "passed": 10,
+      "skipped": 0
+    },
+    {
+      "command": "uv run pytest tests/unit/skills/test_resources.py -q",
+      "exit_code": 0,
+      "failure_type": "all-pass",
+      "passed": 6,
+      "skipped": 0
+    },
+    {
+      "command": "uv run pytest tests/unit/test_architecture.py -q",
+      "exit_code": 0,
+      "failure_type": "all-pass",
+      "passed": 2,
+      "skipped": 0
+    }
+  ],
+  "fix_rounds": [
+    {
+      "command": "uv run pytest -q --junitxml=docs/test-results.xml",
+      "failure_type": "new-test-failed",
+      "test": "test_cli_cancel_terminates_child_process[exit]",
+      "cause": "新场景错误要求输出超限；用例未区分主命令成功退出",
+      "resolution": "明确派生进程不继承输出，断言主命令成功及后代清理；目标文件复验15通过"
+    },
+    {
+      "command": "uv run pytest tests/unit/config/test_config.py -q",
+      "failure_type": "new-test-failed",
+      "test": "test_settings_windows_rejects_implicit_shell_entrypoint",
+      "cause": "测试输入缺少既有契约要求的workdir，在进入平台校验前失败",
+      "resolution": "补齐正常部署配置workdir；目标文件复验15通过"
+    }
+  ],
+  "final_regression": {
+    "command": "uv run pytest -q --junitxml=docs/test-results.xml",
+    "exit_code": 0,
+    "total": 273,
+    "passed": 272,
+    "skipped": 1,
+    "failures": 0,
+    "errors": 0
+  },
+  "coverage": {
+    "status": "skipped",
+    "reason": "无项目覆盖率阈值，用户未要求覆盖率门禁，EXEC_SOURCE为空"
+  },
+  "utree_flush": {
+    "status": "passed",
+    "exit_code": 0
+  },
+  "native_windows_verification": "pending_ci",
+  "native_linux_verification": "pending_ci",
+  "packaging": {
+    "build": "passed",
+    "installed_wheel": "passed",
+    "sdk_and_bundled_skills": "passed",
+    "native_cli_in_unicode_directory": "passed",
+    "dependency_source": "existing_locked_workspace_dependencies_appended_after_installed_wheel",
+    "fresh_dependency_download": "stalled_then_cancelled",
+    "package_origin_assertion": "passed_under_isolated_interpreter_prefix"
+  }
+}

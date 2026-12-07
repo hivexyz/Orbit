@@ -1,4 +1,5 @@
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -98,3 +99,25 @@ async def test_store_blocks_second_service_instance(store, settings):
         await second.open()
     assert second._connection is None
     assert (await store.counts()) == {}
+
+
+async def test_store_can_reopen_after_owner_releases_lock(store, settings):
+    await store.close()
+    second = TaskStore(settings.runtime, Redactor())
+    await second.open()
+    try:
+        assert (await second.counts()) == {}
+    finally:
+        await second.close()
+
+
+@pytest.mark.parametrize("failure", [OSError("connect failed"), asyncio.CancelledError()])
+async def test_store_initialization_failure_releases_database_lock(settings, monkeypatch, failure):
+    storage = TaskStore(settings.runtime, Redactor())
+    with monkeypatch.context() as patch:
+        patch.setattr("orbit.storage.sqlite.aiosqlite.connect", AsyncMock(side_effect=failure))
+        with pytest.raises(type(failure)):
+            await storage.open()
+    assert storage._lease is None and storage._connection is None
+    await storage.open()
+    await storage.close()

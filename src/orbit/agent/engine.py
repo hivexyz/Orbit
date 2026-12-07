@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections import deque
-from typing import Any, Literal
+from typing import Any
 
 from jsonschema import Draft202012Validator
 
@@ -17,13 +17,23 @@ from orbit.llm.base import Planner, PlanningError
 from orbit.llm.rules import RulePlanner
 from orbit.security.exceptions import AccessDenied
 from orbit.security.policy import authorize
-from orbit.skills.registry import SkillRegistry
+from orbit.skills.catalog import SkillCatalog
+from orbit.skills.runtime import SkillRuntime
+from orbit.workflows.registry import WorkflowRegistry
 
 
 class Agent:
-    def __init__(self, planner: Planner, skills: SkillRegistry) -> None:
+    def __init__(
+        self,
+        planner: Planner,
+        workflows: WorkflowRegistry | None = None,
+        *,
+        skills: SkillCatalog | None = None,
+    ) -> None:
         self.planner = planner
-        self.skills = skills
+        self.workflows = workflows or WorkflowRegistry()
+        self.skills = skills or SkillCatalog()
+        self.skill_runtime = SkillRuntime(self.skills)
         self.finalizer = Finalizer()
         self.recovery = RecoveryPolicy()
 
@@ -44,50 +54,57 @@ class Agent:
                 }
             )
         names = {tool["name"] for tool in available_tools}
-        available_skills = [
+        available_workflows = [
             {
-                "name": skill.name,
-                "description": skill.description,
-                "input_schema": skill.input_schema,
+                "name": workflow.name,
+                "description": workflow.description,
+                "input_schema": workflow.input_schema,
             }
-            for skill in self.skills.list()
-            if set(skill.required_tools).issubset(names)
+            for workflow in self.workflows.list()
+            if set(workflow.required_tools).issubset(names)
         ]
-        return {"tools": available_tools, "skills": available_skills}
+        available_tools += self.skill_runtime.tool_definitions(
+            context.principal, list(context.memory.active_skills)
+        )
+        return {
+            "tools": available_tools,
+            "skills": self.skill_runtime.visible(context.principal),
+            "workflows": available_workflows,
+        }
 
-    async def run_skill(
+    async def run_workflow(
         self,
         context: ExecutionContext,
         name: str,
         arguments: dict[str, Any],
     ) -> ToolResult:
         try:
-            skill = self.skills.get(name)
+            skill = self.workflows.get(name)
         except KeyError:
-            return ToolResult.failure("UNKNOWN_SKILL", "Skill 未注册")
+            return ToolResult.failure("UNKNOWN_WORKFLOW", "Workflow 未注册")
         if any(Draft202012Validator(skill.input_schema).iter_errors(arguments)):
-            return ToolResult.failure("INVALID_ARGUMENTS", "Skill 输入不符合 schema")
+            return ToolResult.failure("INVALID_ARGUMENTS", "Workflow 输入不符合 schema")
         try:
             for tool_name in skill.required_tools:
                 authorize(context.principal, context.registry.get(tool_name).config)
         except (KeyError, AccessDenied):
-            return ToolResult.failure("SKILL_UNAVAILABLE", "Skill 所需工具未注册或没有调用权限")
-        previous_name = context.skill_name
+            return ToolResult.failure("SKILL_UNAVAILABLE", "Workflow 所需工具未注册或没有调用权限")
+        previous_name = context.workflow_name
         previous_evidence = context.skill_evidence_ids
-        context.skill_name = name
+        context.workflow_name = name
         context.skill_evidence_ids = []
         try:
-            await context.emit("skill_start", {"arguments": arguments})
+            await context.emit("workflow_start", {"arguments": arguments})
             result = await skill.run(context, arguments)
             result.evidence_ids = list(dict.fromkeys(context.skill_evidence_ids))
             if result.ok:
                 issues = skill.validate_completion(result.output, arguments)
                 if issues:
                     result = ToolResult.failure("SKILL_OUTPUT_INVALID", "; ".join(issues))
-            await context.emit("skill_end", result.model_dump(mode="json"))
+            await context.emit("workflow_end", result.model_dump(mode="json"))
             return result
         finally:
-            context.skill_name = previous_name
+            context.workflow_name = previous_name
             context.skill_evidence_ids = previous_evidence
 
     async def execute(self, request: TaskRequest, context: ExecutionContext) -> ToolResult:
@@ -106,8 +123,48 @@ class Agent:
             )
 
     async def _run_action(self, action: Action, context: ExecutionContext) -> ToolResult:
+        if action.kind == "tool" and action.name in {
+            "activate_skill",
+            "read_skill_resource",
+            "run_skill_script",
+        }:
+            definition = next(
+                (
+                    item
+                    for item in self.skill_runtime.tool_definitions(
+                        context.principal, list(context.memory.active_skills)
+                    )
+                    if item["name"] == action.name
+                ),
+                None,
+            )
+            if definition is None or any(
+                Draft202012Validator(definition["input_schema"]).iter_errors(action.arguments)
+            ):
+                return ToolResult.failure(
+                    "INVALID_ARGUMENTS", "Skill 操作不符合当前目录或参数 schema"
+                )
+            translated = {
+                "activate_skill": "skill",
+                "read_skill_resource": "skill_resource",
+                "run_skill_script": "skill_script",
+            }[action.name]
+            arguments = {key: value for key, value in action.arguments.items() if key != "name"}
+            action = Action.model_validate(
+                {"kind": translated, "name": action.arguments["name"], "arguments": arguments}
+            )
         if action.kind == "skill":
-            return await self.run_skill(context, action.name or "", action.arguments)
+            if action.arguments:
+                return ToolResult.failure(
+                    "INVALID_ARGUMENTS", "激活 Skill 只需要名称，任务参数保留在 inputs 中"
+                )
+            return await self.skill_runtime.activate(action.name or "", context)
+        if action.kind == "workflow":
+            return await self.run_workflow(context, action.name or "", action.arguments)
+        if action.kind == "skill_resource":
+            return await self.skill_runtime.resource(action.name or "", action.arguments, context)
+        if action.kind == "skill_script":
+            return await self.skill_runtime.script(action.name or "", action.arguments, context)
         if action.kind == "evidence":
             if set(action.arguments) - {"offset", "limit"} or any(
                 type(value) is not int for value in action.arguments.values()
@@ -149,12 +206,22 @@ class Agent:
             await context.emit("model_usage", context.budget.snapshot().model_dump())
 
     async def _execute(self, request: TaskRequest, context: ExecutionContext) -> ToolResult:
-        if request.skill or request.tool:
-            kind: Literal["skill", "tool"] = "skill" if request.skill else "tool"
-            name = request.skill or request.tool or ""
+        selected_workflow = request.workflow
+        if (
+            request.skill
+            and request.skill not in {entry.name for entry in self.skills.list()}
+            and request.skill in {entry.name for entry in self.workflows.list()}
+        ):
+            selected_workflow = request.skill
+            await context.emit("legacy_workflow_selector", {"name": selected_workflow})
+        if selected_workflow or request.tool:
+            kind = "workflow" if selected_workflow else "tool"
+            name = selected_workflow or request.tool or ""
             await context.emit("route_decision", {"kind": kind, "name": name, "source": "explicit"})
             context.budget.consume_turn()
-            action = Action(kind=kind, name=name, arguments=request.inputs)
+            action = Action.model_validate(
+                {"kind": kind, "name": name, "arguments": request.inputs}
+            )
             result = await self._run_action(action, context)
             context.memory.observe(
                 Action.model_validate(context.redactor.redact(action.model_dump())), result
@@ -166,11 +233,26 @@ class Agent:
                 reason="completed" if result.ok else "failed",
             )
 
-        catalog = self.catalog(context)
+        if request.skill:
+            result = await self.skill_runtime.activate(request.skill, context, explicit=True)
+            if not result.ok:
+                return self.finalizer.finish(
+                    context.memory, context.budget, result, reason="failed"
+                )
+            if isinstance(self.planner, RulePlanner):
+                return self.finalizer.failure(
+                    context.memory,
+                    context.budget,
+                    Error(
+                        code="MODEL_REQUIRED",
+                        message="文档 Skill 已加载；执行指令需要配置模型决策器",
+                    ),
+                    reason="failed",
+                )
         results: deque[dict[str, Any]] = deque(maxlen=context.memory.config.max_completed_entries)
         while True:
             try:
-                action = await self._next_action(request, catalog, context)
+                action = await self._next_action(request, self.catalog(context), context)
             except PlanningError as exc:
                 error = Error(code=exc.code, message=str(exc), retryable=exc.retryable)
                 if (
@@ -234,12 +316,19 @@ class Agent:
                     {"action": action.model_dump(mode="json"), "result": record}
                 )
             )
-            if isinstance(self.planner, RulePlanner):
+            if isinstance(self.planner, RulePlanner) and not context.memory.active_skills:
                 return self.finalizer.finish(
                     context.memory,
                     context.budget,
                     result,
                     reason="completed" if result.ok else "failed",
+                )
+            if isinstance(self.planner, RulePlanner) and context.memory.active_skills:
+                return self.finalizer.failure(
+                    context.memory,
+                    context.budget,
+                    Error(code="MODEL_REQUIRED", message="文档 Skill 的指令需要模型执行"),
+                    reason="failed",
                 )
             allow_repeated = False
             writable = False

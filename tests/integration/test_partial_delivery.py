@@ -3,13 +3,13 @@ import asyncio
 from orbit.application.service import TaskService
 from orbit.config.models import ToolConfig
 from orbit.domain.models import Principal, TaskRequest, TaskStatus
-from orbit.skills.base import Skill
-from orbit.skills.registry import SkillRegistry
 from orbit.tools.base import ToolRegistry
+from orbit.workflows.base import Workflow
+from orbit.workflows.registry import WorkflowRegistry
 from tests.support.tools import StubTool
 
 
-class TwoStepSkill(Skill):
+class TwoStepSkill(Workflow):
     name = "two_step"
     description = "先查询，再等待结果"
     required_tools = ("first", "wait")
@@ -27,9 +27,9 @@ async def test_timeout_report_retains_successful_steps_and_archived_output(setti
     tools = ToolRegistry()
     tools.register(StubTool(ToolConfig(name="first", kind="builtin", description="查询")))
     tools.register(StubTool(ToolConfig(name="wait", kind="builtin", description="等待"), delay=30))
-    skills = SkillRegistry()
+    skills = WorkflowRegistry()
     skills.register(TwoStepSkill())
-    service = TaskService(settings, registry=tools, skills=skills)
+    service = TaskService(settings, registry=tools, workflows=skills)
     await service.start()
     try:
         task, _ = await service.submit(

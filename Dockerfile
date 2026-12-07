@@ -8,6 +8,7 @@ COPY src ./src
 RUN pip install --no-cache-dir uv==0.11.16 && uv sync --frozen --no-dev
 COPY config ./config
 COPY examples ./examples
+COPY skills ./skills
 RUN mkdir /data && chown orbit:orbit /data
 USER orbit
 EXPOSE 8000

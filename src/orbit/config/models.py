@@ -6,6 +6,7 @@ from urllib.parse import urlparse
 from jsonschema import Draft202012Validator
 from pydantic import Field, field_validator, model_validator
 
+from orbit.domain.harness import TurnLimits
 from orbit.domain.models import Model
 
 
@@ -18,6 +19,7 @@ class ToolConfig(Model):
     name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
     kind: Literal["cli", "mcp", "builtin"]
     description: str = Field(min_length=1)
+    version: str = Field(default="1", min_length=1, max_length=128)
     permission: Literal["readonly", "writable"] = "readonly"
     idempotent: bool = False
     input_schema: dict[str, Any] = Field(
@@ -87,6 +89,7 @@ class CredentialConfig(Model):
     token_env: str = Field(pattern=r"^[A-Z][A-Z0-9_]+$")
     allowed_tools: list[str] = Field(default_factory=lambda: ["*"])
     allow_writes: bool = False
+    allowed_skills: list[str] = Field(default_factory=lambda: ["*"])
 
 
 class AuthConfig(Model):
@@ -114,8 +117,8 @@ class PlannerConfig(Model):
     action_format: Literal["json", "miro_xml"] = "json"
     routes: dict[str, list[str]] = Field(
         default_factory=lambda: {
-            "version_brief": ["版本", "version"],
-            "metric_brief": ["指标", "metric"],
+            "version-brief": ["版本", "version"],
+            "metric-brief": ["指标", "metric"],
         }
     )
 
@@ -152,12 +155,40 @@ class RecoveryConfig(Model):
     initial_delay_seconds: float = Field(default=0.2, ge=0, le=10)
 
 
+class SkillScriptBinding(Model):
+    skill: str = Field(min_length=1, max_length=64)
+    path: str = Field(min_length=1, max_length=2048)
+    tool: str = Field(min_length=1)
+
+
+class SkillsConfig(Model):
+    directories: list[str] = Field(default_factory=lambda: ["../skills"])
+    disabled: list[str] = Field(default_factory=list)
+    strict_names: bool = True
+    max_depth: int = Field(default=5, ge=1, le=10)
+    max_directories: int = Field(default=2000, ge=1, le=10000)
+    max_skills: int = Field(default=256, ge=1, le=2000)
+    max_metadata_bytes: int = Field(default=32768, ge=1024, le=65536)
+    max_file_bytes: int = Field(default=262144, ge=1024, le=1048576)
+    max_resources: int = Field(default=2000, ge=1, le=10000)
+    max_active: int = Field(default=4, ge=1, le=32)
+    script_bindings: list[SkillScriptBinding] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def unique_bindings(self) -> "SkillsConfig":
+        keys = [(entry.skill, entry.path) for entry in self.script_bindings]
+        if len(keys) != len(set(keys)):
+            raise ValueError("Skill 脚本绑定不能重复")
+        return self
+
+
 class RuntimeConfig(Model):
     database: str = "../var/orbit.sqlite3"
     concurrency: int = Field(default=4, ge=1, le=64)
     max_pending_tasks: int = Field(default=100, ge=1, le=10000)
     max_steps: int = Field(default=8, ge=1, le=32)
     budget: BudgetConfig | None = None
+    harness_budget: TurnLimits = Field(default_factory=TurnLimits)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
     recovery: RecoveryConfig = Field(default_factory=RecoveryConfig)
     task_timeout_seconds: float = Field(default=120, gt=0, le=3600)

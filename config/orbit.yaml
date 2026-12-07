@@ -23,8 +23,15 @@ auth:
 planner:
   kind: rules
   routes:
-    version_brief: [版本, version]
-    metric_brief: [指标, metric]
+    version-brief: [版本, version]
+    metric-brief: [指标, metric]
+
+skills:
+  directories: [../skills]
+  script_bindings:
+    - skill: metric-brief
+      path: scripts/read_metrics.py
+      tool: metric_query
 
 tools:
   - name: py_version
@@ -40,7 +47,7 @@ tools:
     description: 读取公开模拟指标 CSV
     permission: readonly
     idempotent: true
-    command: ["${PYTHON}", examples/metrics_cli.py]
+    command: ["${PYTHON}", skills/metric-brief/scripts/read_metrics.py]
     workdir: ..
     arg_names: [path]
     path_args: [path]

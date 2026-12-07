@@ -1,0 +1,85 @@
+# 4 小时会话示例；配置模型凭据后使用新会话 API 或 Python Harness。
+runtime:
+  database: ../var/long-running.sqlite3
+  concurrency: 4
+  max_pending_tasks: 100
+  budget:
+    max_turns: 8
+    max_model_calls: 9
+    max_tool_calls: 16
+    max_recovery_attempts: 4
+    max_total_tokens: 100000
+  memory:
+    keep_recent: 5
+    max_context_tokens: 24576
+    observation_chars: 2048
+  recovery:
+    max_no_progress_turns: 4
+  task_timeout_seconds: 120
+  harness_budget:
+    timeout_seconds: 14400
+    max_model_calls: 500
+    max_tool_calls: 1000
+    max_output_tokens: 1000000
+    max_output_tokens_per_call: 8192
+    summary_tokens: 512
+    max_errors: 8
+    max_no_progress_calls: 4
+auth:
+  enabled: false
+planner:
+  kind: openai
+  routes:
+    version-brief:
+    - 版本
+    - version
+    metric-brief:
+    - 指标
+    - metric
+  base_url: https://api.openai.com/v1
+  model: gpt-4o-mini
+  api_key_env: ORBIT_MODEL_API_KEY
+skills:
+  directories:
+  - ../skills
+  script_bindings:
+  - skill: metric-brief
+    path: scripts/read_metrics.py
+    tool: metric_query
+tools:
+- name: py_version
+  kind: cli
+  description: 查询 Python 运行版本
+  permission: readonly
+  idempotent: true
+  command:
+  - ${PYTHON}
+  - --version
+  workdir: ..
+  timeout_seconds: 5
+- name: metric_query
+  kind: cli
+  description: 读取公开模拟指标 CSV
+  permission: readonly
+  idempotent: true
+  command:
+  - ${PYTHON}
+  - skills/metric-brief/scripts/read_metrics.py
+  workdir: ..
+  arg_names:
+  - path
+  path_args:
+  - path
+  allowed_paths:
+  - ../examples/data
+  denied_paths:
+  - ../.env
+  input_schema:
+    type: object
+    properties:
+      path:
+        type: string
+        minLength: 1
+    required:
+    - path
+    additionalProperties: false

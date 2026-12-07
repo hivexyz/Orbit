@@ -1,5 +1,24 @@
 # Orbit 执行架构与运维边界
 
+## Python Harness 会话架构
+
+0.3 的多轮会话从 `orbit.sdk.Harness` 或 `/v1/sessions` 进入。`SessionRuntime` 管理持久化工具队列与状态转换，`SessionDispatcher` 做权限、参数、版本和后端选择，`SessionStore` 把状态、历史、事件与收据原子提交。模型接口只生成动作，工具不拥有会话控制权。
+
+```mermaid
+flowchart TD
+    SDK[Python SDK / Session HTTP] --> H[Harness 生命周期与执行槽]
+    H --> R[SessionRuntime 会话循环]
+    R --> M[SessionModel 原生工具调用 / SSE]
+    R --> D[SessionDispatcher 权限与版本校验]
+    R --> S[SessionStorage 协议]
+    S --> DB[SessionStore 共享 SQLite 事务]
+    D --> SK[标准 Skill 加载与资源校验]
+    D --> T[CLI / MCP / Python 回调]
+    D --> EX[计划 / 记忆 / 调度 / 子任务]
+```
+
+父子会话共享调用与输出预算，待审批和子任务等待会释放执行槽。started 提交后才运行工具，取消与恢复不重放未知动作。现有单任务 API 与 Workflow 使用下面的兼容路径，并与会话共享工具和执行并发。详细接口及实际隔离边界见 [Python Harness](python-harness.md)。
+
 ## 组件和依赖方向
 
 ```mermaid
@@ -81,9 +100,9 @@ SQLite WAL + FULL 同步模式适用于单实例服务，进程锁防止多个�
 ## 添加一个业务 Skill
 
 1. 为原子能力编写 Tool 或配置 CLI / MCP，并给出严格输入 schema。
-2. 实现 Skill.run，声明 required_tools，内部通过 context.call_tool 调用。
+2. 实现 Workflow.run，声明 required_tools，内部通过 context.call_tool 调用。
 3. 校验每个工具返回的业务格式，并在失败时返回稳定错误码。
-4. 在 SkillRegistry 注册，配置规则路由或让模型从目录选择。
+4. 在 WorkflowRegistry 注册，或新增一个标准 SKILL.md 文档目录供模型激活。
 5. 验证正常输出、失败传播、越权、参数错误、取消和 Trace 关联。
 
-当前 Skill 是可测试的 Python 流程对象。若以后支持 SKILL.md，建议把指令包加载器作为独立适配层，继续使用现有执行入口，不让文档内容获得任意命令执行能力。
+Skill 现在是标准文档指令包，Python 流程明确归为 Workflow。发现、激活和资源操作见 [Agent Skills 支持](agent-skills.md)，脚本继续使用统一工具入口。

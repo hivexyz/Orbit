@@ -40,6 +40,7 @@ class Principal(Model):
     name: str
     allowed_tools: list[str] = Field(default_factory=lambda: ["*"])
     allow_writes: bool = False
+    allowed_skills: list[str] = Field(default_factory=lambda: ["*"])
 
 
 class TaskStatus(StrEnum):
@@ -58,13 +59,14 @@ class TaskRequest(Model):
     inputs: dict[str, Any] = Field(default_factory=dict)
     skill: str | None = None
     tool: str | None = None
+    workflow: str | None = None
 
     @model_validator(mode="after")
     def check_route(self) -> "TaskRequest":
         if not self.task.strip():
             raise ValueError("任务描述不能为空白")
-        if self.skill and self.tool:
-            raise ValueError("skill 和 tool 只能指定一个")
+        if sum(bool(value) for value in (self.skill, self.tool, self.workflow)) > 1:
+            raise ValueError("skill、tool 和 workflow 只能指定一个")
         return self
 
 
@@ -99,12 +101,15 @@ class TraceEvent(Model):
     step: int = 0
     call_id: str | None = None
     skill: str | None = None
+    workflow: str | None = None
     tool: str | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
 class Action(Model):
-    kind: Literal["tool", "skill", "evidence", "final"]
+    kind: Literal[
+        "tool", "skill", "workflow", "skill_resource", "skill_script", "evidence", "final"
+    ]
     name: str | None = None
     arguments: dict[str, Any] = Field(default_factory=dict)
     answer: str | None = None
@@ -170,6 +175,7 @@ class TaskReport(Model):
     evidence: list[Evidence] = Field(default_factory=list)
     unfinished: list[str] = Field(default_factory=list)
     usage: BudgetUsage = Field(default_factory=BudgetUsage)
+    activated_skills: list[str] = Field(default_factory=list)
 
 
 ToolResult.model_rebuild()
