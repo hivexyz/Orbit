@@ -2,7 +2,7 @@
 
 状态：设计提案。本文定义后续实现目标，文中的新模块、接口和配置尚未实现。
 
-当前第一版已收缩为[个人 Agent 团队 MVP](personal-agent-mvp.md)：一个个人 Agent 协调产品经理与研发 Agent，每个 Agent 独立配置可见和可用的 Skill、MCP 工具。第一版范围以该文档为准，本文保留为长期组织扩展参考。
+当前第一版已收缩为[个人 Agent 团队 MVP](personal-agent-mvp.md)：一个个人 Agent 异步协调产品经理与研发 Agent，通过独立管理页维护 Skill、MCP 和 Agent，并配置每个员工的可见与可用能力。第一版范围以该文档为准，本文保留为长期组织扩展参考。
 
 设计日期：2026-12-14。代码依据：当前工作区的 Python Harness、会话存储和协作实现。
 
