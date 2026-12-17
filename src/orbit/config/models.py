@@ -90,6 +90,7 @@ class CredentialConfig(Model):
     allowed_tools: list[str] = Field(default_factory=lambda: ["*"])
     allow_writes: bool = False
     allowed_skills: list[str] = Field(default_factory=lambda: ["*"])
+    manage_team: bool = False
 
 
 class AuthConfig(Model):
@@ -108,8 +109,9 @@ class AuthConfig(Model):
 
 class PlannerConfig(Model):
     kind: Literal["rules", "openai"] = "rules"
+    api: Literal["chat_completions", "responses"] = "chat_completions"
     base_url: str = "https://api.openai.com/v1"
-    api_key_env: str = "ORBIT_MODEL_API_KEY"
+    api_key_env: str | None = "ORBIT_MODEL_API_KEY"
     model: str = "gpt-4o-mini"
     timeout_seconds: float = Field(default=30, gt=0, le=120)
     max_response_bytes: int = Field(default=262144, ge=1024, le=1048576)
@@ -180,6 +182,22 @@ class SkillsConfig(Model):
         if len(keys) != len(set(keys)):
             raise ValueError("Skill 脚本绑定不能重复")
         return self
+
+
+class LearningConfig(Model):
+    """V2 集中学习、验证与分发的后台参数；与前台任务预算分开。"""
+
+    engine: Literal["heuristic", "model"] = "heuristic"
+    background_enabled: bool = True
+    poll_interval_seconds: float = Field(default=0.5, ge=0.01, le=60)
+    repeat_failure_threshold: int = Field(default=2, ge=1, le=100)
+    max_traces_per_job: int = Field(default=8, ge=1, le=100)
+    max_events_per_trace: int = Field(default=200, ge=1, le=2000)
+    timeout_seconds: float = Field(default=60, gt=0, le=3600)
+    gap_timeout_seconds: float = Field(default=3600, gt=0, le=86400 * 7)
+    max_package_bytes: int = Field(default=4 * 1024 * 1024, ge=1024, le=16 * 1024 * 1024)
+    max_delivery_attempts: int = Field(default=5, ge=1, le=100)
+    policy_version: str = Field(default="1", min_length=1, max_length=64)
 
 
 class RuntimeConfig(Model):

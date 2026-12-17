@@ -254,6 +254,8 @@ class SessionStore:
         submission_id: str,
         text: str,
         inputs: dict[str, Any],
+        *,
+        turn_id: str | None = None,
     ) -> TurnRecord:
         validate_request_key(submission_id)
         cursor = await db.execute(
@@ -265,6 +267,8 @@ class SessionStore:
         if count[0] >= self.ledger.config.max_pending_tasks:
             raise HarnessError("QUEUE_FULL", "会话执行队列已满")
         turn = TurnRecord(submission_id=submission_id, text=text, inputs=inputs)
+        if turn_id is not None:
+            turn.id = turn_id
         session.turn = turn
         session.history.append(HistoryItem(turn_id=turn.id, kind="user", text=text, inputs=inputs))
         await db.execute(

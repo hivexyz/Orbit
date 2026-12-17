@@ -2,6 +2,8 @@
 
 状态：设计提案，尚未修改运行时代码。目标是在现有 Python Harness 上增加「工作时记录、后台整理、后续复用」的闭环，产出可追溯的知识文档和经过验证的标准 Skill。
 
+2026-12-17 范围更新：[V2：Agent 接入与 Skill 持续改进](agent-learning-v2.md) 优先交付外部执行 trace 到 Skill 候选、验证、发布和分发的闭环，不以本文完整的 Memory v2 / Wiki 建设为前置条件。本文保留为后续知识体系方案；V2 的用户范围、Agent 环境与交付顺序以新版文档为准。
+
 确定的实现约束：不调用 Claude 原生 Dreams API，不保留云端 Dreams 适配分支。仅参考其 Memory / Dreams 设计思想，经验整理、存储、调度、验证和发布均由 Orbit 的 Python 模块实现。
 
 ## 1. 官方文档提供的设计依据

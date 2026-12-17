@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>Orbit · 个人团队</title>
+    <link rel="stylesheet" href="/assets/style.css">
+    <script type="module" src="/assets/app.js"></script>
+  </head>
+  <body>
+    <div id="app"><main class="loading" role="status">正在连接你的团队…</main></div>
+    <div id="notice" role="status" aria-live="polite" hidden></div>
+    <dialog id="task-dialog" aria-label="任务详情"></dialog>
+    <dialog id="auth-dialog" aria-labelledby="auth-title">
+      <form id="auth-form">
+        <h2 id="auth-title">连接你的工作台</h2>
+        <p>请输入管理账号的访问凭据。凭据仅在当前浏览器会话内保存。</p>
+        <label>访问凭据<input name="token" type="password" required autocomplete="off"></label>
+        <button class="primary" type="submit">连接</button>
+      </form>
+    </dialog>
+  </body>
+</html>

@@ -4,6 +4,10 @@ Orbit 是参考 OpenWorker Harness 设计实现的 Python Agent 运行框架。�
 
 支持 Windows 原生运行、Linux 和 macOS，要求 **Python 3.11+**。当前提供 Python SDK、命令行和 HTTP API；服务的 `/docs` 页面可用于调试接口。跨平台实现及实机验证范围见 [跨平台运行](docs/cross-platform.md)。
 
+个人团队工作台提供与个人 Agent 的对话、异步员工任务，以及 Skill、MCP 和 Agent 的独立管理页。启动后访问服务根路径；配置与使用见[个人工作台说明](docs/personal-agent-quickstart.md)，验证范围见[MVP 验证记录](docs/personal-agent-mvp-verification.md)。
+
+[V2：Agent 接入与 Skill 持续改进](docs/agent-learning-v2.md) 已实现首个完整闭环：接入 Claude Code 与 TRAE CLI（traex）实例、自动采集 trace、集中学习生成候选、验证后发布，并分发给获准安装者。使用见[个人工作台说明](docs/personal-agent-quickstart.md)的 V2 接入章节，逐项证据见[V2 验证记录](docs/agent-learning-v2-verification.md)。
+
 ## 1. 安装
 
 先把仓库下载到本机并进入 **Orbit 项目根目录**。下面选择 pip 或 uv 中的一种安装方式即可。
@@ -191,6 +195,23 @@ Orbit 中三种能力的用途：
 | Skill | CLI `--skill`，或在 Agent 中选择 | 标准 `SKILL.md` 指令包，由模型按需加载并遵循 |
 
 一次 CLI / `/v1/tasks` 请求只能选择 `tool`、`workflow`、`skill` 中的一项。Skill 位于 `skills/`，固定 Workflow 位于 `src/orbit/workflows/`；Skill 中的脚本必须由部署配置绑定到工具，才允许执行。
+
+### 使用本机 Ferry 模型服务
+
+本机 SSH 隧道监听 `127.0.0.1:8790` 时，可以使用 `config/ferry.yaml`。
+先通过 `curl http://127.0.0.1:8790/v1/models` 确认模型列表；配置中的
+`claude-gpt-6-1-sol` 可按需替换为列表中的其他有效 ID。
+
+```bash
+uv run orbit --config config/ferry.yaml check-config
+uv run python examples/harness_agent.py --config config/ferry.yaml
+```
+
+Ferry 配置显式使用 `api_key_env: null`，无需设置 HTTP 密钥，访问权限由 SSH 隧道管理。
+其他模型配置如果指定了 `api_key_env`，对应环境变量仍必须存在。模型配置中的
+`api: responses` 使用 `/v1/responses`；默认 `api: chat_completions` 保持原接入方式。
+当前 Responses 适配显式使用 `stream=false`，完整响应到达后才发送文本事件。
+CLI 单任务和 SDK 会话均支持 Responses；工具调用、历史和用量仍保存到 Orbit 账本。
 
 ## 5. Python SDK 与数小时任务
 

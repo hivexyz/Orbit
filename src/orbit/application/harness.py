@@ -12,7 +12,7 @@ from orbit.agent.session_dispatch import SessionDispatcher
 from orbit.agent.session_runtime import SessionRuntime
 from orbit.application.factory import build_tools
 from orbit.application.session_extensions import ExtensionService
-from orbit.config.environment import environment_value
+from orbit.config.environment import environment_value, model_api_key
 from orbit.config.models import ToolConfig
 from orbit.config.settings import Settings
 from orbit.domain.harness import (
@@ -62,7 +62,7 @@ class Harness:
         self.settings = settings
         names = {name for tool in settings.tools for name in tool.secret_env_keys}
         names.update(tool.bearer_token_env for tool in settings.tools if tool.bearer_token_env)
-        if settings.planner.kind == "openai":
+        if settings.planner.kind == "openai" and settings.planner.api_key_env is not None:
             names.add(settings.planner.api_key_env)
         for name in names:
             environment_value(name)
@@ -76,7 +76,7 @@ class Harness:
         if skills is None:
             self.skills.discover()
         resolved_model: SessionModel = model or (
-            OpenAISessionModel(settings.planner, environment_value(settings.planner.api_key_env))
+            OpenAISessionModel(settings.planner, model_api_key(settings.planner))
             if settings.planner.kind == "openai"
             else PlannerSessionModel(RulePlanner(settings.planner))
         )

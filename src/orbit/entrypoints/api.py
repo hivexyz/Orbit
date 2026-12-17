@@ -12,10 +12,13 @@ from pydantic import Field
 
 from orbit import __version__
 from orbit.application.service import TaskService
+from orbit.application.team_service import TeamService
 from orbit.config.settings import Settings
 from orbit.domain.models import Model, Principal, TaskRecord, TaskRequest, TaskStatus
+from orbit.entrypoints.learning import install_learning_routes
 from orbit.entrypoints.middleware import BodyLimitMiddleware
 from orbit.entrypoints.sessions import install_session_routes
+from orbit.entrypoints.team import install_team_routes
 from orbit.security.exceptions import AccessDenied
 from orbit.skills.models import SkillError
 from orbit.skills.resources import read_resource
@@ -29,14 +32,25 @@ class FeedbackRequest(Model):
 
 def create_app(settings: Settings, *, service: TaskService | None = None) -> FastAPI:
     runtime = service or TaskService(settings)
+    team = TeamService(
+        settings,
+        runtime.auth,
+        runtime.registry,
+        runtime.redactor,
+        runtime.harness.runtime.model,
+        execution_slots=runtime.harness._slots,
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await runtime.start()
         app.state.service = runtime
         try:
+            await team.start()
+            app.state.team = team
             yield
         finally:
+            await team.stop()
             await runtime.stop()
 
     app = FastAPI(title="Orbit", version=__version__, lifespan=lifespan)
@@ -44,6 +58,9 @@ def create_app(settings: Settings, *, service: TaskService | None = None) -> Fas
         BodyLimitMiddleware,
         max_bytes=settings.runtime.max_request_bytes,
         timeout_seconds=settings.runtime.request_timeout_seconds,
+        path_limits={
+            "/import-skill": settings.learning.max_package_bytes * 2 + 65536,
+        },
     )
 
     def principal(
@@ -64,6 +81,8 @@ def create_app(settings: Settings, *, service: TaskService | None = None) -> Fas
             raise HTTPException(401, str(exc), headers={"WWW-Authenticate": "Bearer"}) from exc
 
     install_session_routes(app, runtime.harness, principal)
+    install_team_routes(app, team, principal)
+    install_learning_routes(app, team, principal)
 
     @app.get("/healthz")
     async def health() -> dict[str, str]:

@@ -7,7 +7,14 @@ from pathlib import Path
 import yaml
 from pydantic import Field, PrivateAttr, model_validator
 
-from orbit.config.models import AuthConfig, PlannerConfig, RuntimeConfig, SkillsConfig, ToolConfig
+from orbit.config.models import (
+    AuthConfig,
+    LearningConfig,
+    PlannerConfig,
+    RuntimeConfig,
+    SkillsConfig,
+    ToolConfig,
+)
 from orbit.domain.harness import HARNESS_TOOL_NAMES
 from orbit.domain.models import Model
 
@@ -18,6 +25,7 @@ class Settings(Model):
     planner: PlannerConfig = Field(default_factory=PlannerConfig)
     tools: list[ToolConfig] = Field(default_factory=list)
     skills: SkillsConfig = Field(default_factory=SkillsConfig)
+    learning: LearningConfig = Field(default_factory=LearningConfig)
     _config_dir: Path = PrivateAttr(default_factory=Path.cwd)
 
     @model_validator(mode="after")

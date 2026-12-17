@@ -11,6 +11,7 @@ from orbit.domain.models import Action, ModelUsage, TaskRequest
 from orbit.domain.tokens import estimate_tokens
 from orbit.llm.base import Planner, PlanningError
 from orbit.llm.parsing import parse_action
+from orbit.llm.responses import request_responses, responses_input
 
 
 class OpenAIPlanner(Planner):
@@ -25,7 +26,7 @@ class OpenAIPlanner(Planner):
         self.client = httpx.AsyncClient(
             base_url=config.base_url + "/",
             timeout=config.timeout_seconds,
-            headers={"Authorization": "Bearer " + api_key},
+            headers={"Authorization": "Bearer " + api_key} if api_key else {},
             trust_env=False,
             transport=transport,
             limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
@@ -90,6 +91,20 @@ class OpenAIPlanner(Planner):
         if self.config.action_format == "json":
             payload["response_format"] = {"type": "json_object"}
         try:
+            if self.config.api == "responses":
+                generation = await request_responses(
+                    self.client,
+                    self.config,
+                    {
+                        "model": self.config.model,
+                        "input": responses_input(self._messages(request, catalog, history)),
+                        "max_output_tokens": self.config.max_output_tokens,
+                    },
+                )
+                self._usage.set(generation.usage)
+                if generation.finish_reason == "length":
+                    raise PlanningError("模型动作被截断", "INVALID_ACTION")
+                return parse_action(generation.text or "", self.config.action_format)
             async with self.client.stream(
                 "POST",
                 "chat/completions",

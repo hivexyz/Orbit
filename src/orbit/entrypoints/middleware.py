@@ -7,15 +7,32 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
 class BodyLimitMiddleware:
-    def __init__(self, app: ASGIApp, max_bytes: int, timeout_seconds: float = 10) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        max_bytes: int,
+        timeout_seconds: float = 10,
+        path_limits: dict[str, int] | None = None,
+    ) -> None:
         self.app = app
         self.max_bytes = max_bytes
         self.timeout_seconds = timeout_seconds
+        # 少数上传接口需要独立预算，避免全局放宽普通请求的上限。
+        self.path_limits = path_limits or {}
+
+    def limit_for(self, path: str) -> int:
+        limit = self.max_bytes
+        for suffix, value in self.path_limits.items():
+            if path.endswith(suffix):
+                limit = max(limit, value)
+                break
+        return limit
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        limit = self.limit_for(str(scope.get("path") or ""))
         body = bytearray()
         oversized = False
         try:
@@ -26,7 +43,7 @@ class BodyLimitMiddleware:
                     if message["type"] == "http.disconnect":
                         return
                     chunk = message.get("body", b"")
-                    if len(body) + len(chunk) > self.max_bytes:
+                    if len(body) + len(chunk) > limit:
                         oversized = True
                         break
                     body.extend(chunk)

@@ -11,6 +11,7 @@ from orbit.domain.harness import Generation, GenerationRequest, ModelStreamChunk
 from orbit.domain.models import Action, ModelUsage
 from orbit.domain.tokens import estimate_tokens
 from orbit.llm.base import PlanningError
+from orbit.llm.responses import request_responses, responses_input, responses_tools
 
 
 class OpenAISessionModel:
@@ -24,7 +25,7 @@ class OpenAISessionModel:
         self.config = config
         self.client = httpx.AsyncClient(
             base_url=config.base_url + "/",
-            headers={"Authorization": "Bearer " + api_key},
+            headers={"Authorization": "Bearer " + api_key} if api_key else {},
             timeout=config.timeout_seconds,
             trust_env=False,
             transport=transport,
@@ -169,6 +170,21 @@ class OpenAISessionModel:
         raise PlanningError("模型流缺少完整生成结果", "MODEL_PROTOCOL_ERROR")
 
     async def stream(self, request: GenerationRequest) -> AsyncIterator[ModelStreamChunk]:
+        if self.config.api == "responses":
+            generation = await request_responses(
+                self.client,
+                self.config,
+                {
+                    "model": self.config.model,
+                    "input": responses_input(self.messages(request)),
+                    "max_output_tokens": request.max_output_tokens,
+                    "tools": responses_tools(self.tools(request)),
+                },
+            )
+            if generation.text:
+                yield ModelStreamChunk(kind="text_delta", text=generation.text)
+            yield ModelStreamChunk(kind="generation", generation=generation)
+            return
         payload: dict[str, Any] = {
             "model": self.config.model,
             "messages": self.messages(request),

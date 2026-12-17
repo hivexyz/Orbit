@@ -1,8 +1,10 @@
 # Orbit 个人 Agent 团队 MVP
 
-状态：范围设计，尚未实现完整产品。更新日期：2026-12-15。
+状态：已实现并通过 MVP 验证。更新日期：2026-12-15。启动见[使用说明](personal-agent-quickstart.md)，逐项证据见[验证记录](personal-agent-mvp-verification.md)。
 
 本文确定当前 MVP 的范围。此前的[智能组织设计](intelligent-organization-design.md)、[请求流程](organization-request-flow.md)与[权限设计](organization-authorization-design.md)保留为后续扩展参考，第一版以本文为准。
+
+第二阶段见 [V2：Agent 接入与 Skill 持续改进](agent-learning-v2.md)：接入用户已有执行环境，自动采集 trace，由集中学习 Agent 修订 Skill，验证后发布并分发给获准安装者。V2 已实现首个完整闭环，验证见[V2 验证记录](agent-learning-v2-verification.md)。
 
 ## 1. 用户与工作方式
 
@@ -200,4 +202,4 @@ MCP 凭据由服务端保管，可配置宿主凭据引用；如支持页面录�
 - 用户在管理页保存授权后无需重启，新执行采用新版本；原任务满足条件后续接，旧结果和配置版本仍可追溯。
 - 禁用能力后，已启动任务也不能继续发起受限的新操作；凭据不能从读取接口或模型上下文取回。
 
-上述为实现验收要求，目前仅完成范围设计。
+上述验收要求对应的测试与实际运行记录见[验证记录](personal-agent-mvp-verification.md)。

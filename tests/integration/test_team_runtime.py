@@ -1,0 +1,820 @@
+"""异步员工真实运行：任务隔离、结果续接、撤销和服务恢复。"""
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from orbit.application.factory import build_tools
+from orbit.application.team_service import TeamService
+from orbit.config.models import CredentialConfig
+from orbit.domain.harness import Generation
+from orbit.domain.models import Action, ModelUsage
+from orbit.domain.team import (
+    EmployeeConfig,
+    McpRegistration,
+    McpToolPolicy,
+    TeamError,
+    TeamSubmission,
+)
+from orbit.entrypoints.api import create_app
+from orbit.security.auth import Authenticator
+from orbit.security.redaction import Redactor
+from tests.integration.test_mcp_tool import mcp_url as mcp_url
+from tests.integration.test_session_harness import FileTool
+
+
+class TeamModel:
+    def __init__(self):
+        self.employee_id = None
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.requests = []
+
+    async def generate(self, request):
+        self.requests.append(request)
+        personal = "个人助手" in request.instructions
+        if request.text == "另一个请求":
+            action = Action(kind="final", answer="新的对话已处理")
+        elif request.text.startswith("员工任务已返回"):
+            action = Action(kind="final", answer="已整合员工结果：" + str(request.inputs["output"]))
+        elif personal:
+            has_receipt = any(
+                item.get("action", {}).get("name") == "delegate_employee"
+                for item in request.history
+                if isinstance(item.get("action"), dict)
+            )
+            action = (
+                Action(kind="final", answer="任务已安排，正在后台执行")
+                if has_receipt
+                else Action(
+                    kind="tool",
+                    name="delegate_employee",
+                    arguments={"employee_id": self.employee_id, "text": "完成需求文档"},
+                )
+            )
+        else:
+            self.started.set()
+            await self.release.wait()
+            action = Action(kind="final", answer="需求文档已完成")
+        return Generation(actions=[action], usage=ModelUsage(input_tokens=10, output_tokens=10))
+
+    async def close(self):
+        pass
+
+
+async def wait_status(service, job_id, expected, wait_seconds=5):
+    async with asyncio.timeout(wait_seconds):
+        while True:
+            job = await service.store.job("local", job_id)
+            if job.status in expected:
+                return job
+            await asyncio.sleep(0.02)
+
+
+async def make_service(settings, model):
+    service = TeamService(
+        settings, Authenticator(settings.auth), build_tools(settings), Redactor(), model
+    )
+    await service.start()
+    await service.bootstrap("local")
+    agents = await service.store.assets("local", "agent")
+    model.employee_id = next(a.id for a in agents if a.data["name"] == "产品经理")
+    return service
+
+
+async def test_async_employee_does_not_block_conversation_and_result_resumes_parent(settings):
+    settings.runtime.concurrency = 2
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        root = await service.submit("local", TeamSubmission(text="写需求", request_id="root"))
+        await asyncio.wait_for(model.started.wait(), 3)
+        other = await service.submit("local", TeamSubmission(text="另一个请求", request_id="other"))
+        result = await wait_status(service, other.id, {"completed"})
+        assert result.output == "新的对话已处理"
+        assert not model.release.is_set()
+        assert len(await service.store.jobs("local")) == 3
+        model.release.set()
+        finished = await wait_status(service, root.id, {"completed"})
+        assert finished.output == "已整合员工结果：需求文档已完成"
+        employee = next(j for j in await service.store.jobs("local") if j.parent_id == root.id)
+        assert employee.status == "completed"
+        assert employee.notified
+        assert finished.session_id != employee.session_id != result.session_id
+    finally:
+        model.release.set()
+        await service.stop()
+
+
+async def test_empty_employee_directory_and_skills_are_not_global(settings):
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        root = await service.submit("local", TeamSubmission(text="写需求", request_id="isolation"))
+        await asyncio.wait_for(model.started.wait(), 3)
+        employee_request = next(r for r in model.requests if "个人助手" not in r.instructions)
+        assert employee_request.catalog["skills"] == []
+        tools = {item["name"] for item in employee_request.catalog["tools"]}
+        assert "py_version" not in tools
+        assert "metric_query" not in tools
+        assert "delegate_employee" not in tools
+        assert "request_assistance" in tools
+        await service.cancel("local", root.id)
+    finally:
+        model.release.set()
+        await service.stop()
+
+
+async def test_cancel_root_stops_employee_and_ignores_late_result(settings):
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        root = await service.submit("local", TeamSubmission(text="写需求", request_id="cancel"))
+        await asyncio.wait_for(model.started.wait(), 3)
+        await service.cancel("local", root.id)
+        model.release.set()
+        await asyncio.sleep(0.2)
+        assert (await service.store.job("local", root.id)).status == "cancelled"
+        children = [j for j in await service.store.jobs("local") if j.parent_id == root.id]
+        assert len(children) == 1
+        assert children[0].status == "cancelled"
+    finally:
+        await service.stop()
+
+
+async def test_agent_disable_blocks_inflight_job(settings):
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        await service.submit("local", TeamSubmission(text="写需求", request_id="disable"))
+        await asyncio.wait_for(model.started.wait(), 3)
+        employee = await service.store.asset("local", "agent", model.employee_id)
+        await service.assets.toggle("local", "agent", employee.id, employee.revision, False)
+        await service.changed("local")
+        child = next(j for j in await service.store.jobs("local") if j.agent_id == employee.id)
+        blocked = await wait_status(service, child.id, {"waiting_permission"})
+        assert blocked.permission_request["agent_id"] == employee.id
+        assert blocked.permission_request["url"] == "/manage/agents?edit=" + employee.id
+        assert blocked.output is None
+    finally:
+        model.release.set()
+        await service.stop()
+
+
+async def test_duplicate_root_request_does_not_dispatch_twice(settings):
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        first, second = await asyncio.gather(
+            *[
+                service.submit("local", TeamSubmission(text="写需求", request_id="duplicate"))
+                for _ in range(2)
+            ]
+        )
+        assert first.id == second.id
+        await asyncio.wait_for(model.started.wait(), 3)
+        assert len(await service.store.jobs("local")) == 2
+    finally:
+        model.release.set()
+        await service.stop()
+
+
+async def test_personal_followup_includes_previous_result_without_breaking_retry(settings):
+    model = TeamModel()
+    model.release.set()
+    service = await make_service(settings, model)
+    try:
+        first = await service.submit(
+            "local", TeamSubmission(text="写需求", request_id="context-one")
+        )
+        await wait_status(service, first.id, {"completed"})
+        second_input = TeamSubmission(text="另一个请求", request_id="context-two")
+        second = await service.submit("local", second_input)
+        await wait_status(service, second.id, {"completed"})
+        request = next(r for r in model.requests if r.text == "另一个请求")
+        assert request.inputs["recent_conversations"] == [
+            {
+                "task_id": first.id,
+                "request": "写需求",
+                "status": "completed",
+                "result": "已整合员工结果：需求文档已完成",
+            }
+        ]
+        retried = await service.submit("local", second_input)
+        assert retried.id == second.id
+        assert len([j for j in await service.store.jobs("local") if j.kind == "conversation"]) == 2
+    finally:
+        await service.stop()
+
+
+async def test_persisted_queue_is_recovered_after_coordinator_restart(settings):
+    model = TeamModel()
+    service = await make_service(settings, model)
+    # 模拟派单已落库、后台消费者尚未领取时退出，业务接收仍走同一个入口。
+    service._closed = True
+    service._wake.set()
+    await service._loop_task
+    queued = await service.submit(
+        "local", TeamSubmission(text="写需求", request_id="queued-restart")
+    )
+    assert queued.session_id is None
+    assert model.requests == []
+    await service.stop()
+    recovered_model = TeamModel()
+    recovered_model.employee_id = model.employee_id
+    recovered_model.release.set()
+    restarted = TeamService(
+        settings, Authenticator(settings.auth), build_tools(settings), Redactor(), recovered_model
+    )
+    await restarted.start()
+    try:
+        recovered = await wait_status(restarted, queued.id, {"completed"})
+        assert recovered.output == "已整合员工结果：需求文档已完成"
+        assert len(await restarted.store.jobs("local")) == 2
+    finally:
+        await restarted.stop()
+
+
+async def test_new_employee_defaults_to_deployment_budget(settings):
+    settings.runtime.harness_budget.max_model_calls = 12
+    service = await make_service(settings, TeamModel())
+    try:
+        employee = await service.assets.save_employee(
+            "local", EmployeeConfig(name="新员工", instructions="处理任务")
+        )
+        assert employee.data["limits"]["max_model_calls"] == 12
+    finally:
+        await service.stop()
+
+
+async def test_employee_result_delivery_is_idempotent(settings):
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        root = await service.submit(
+            "local", TeamSubmission(text="写需求", request_id="result-once")
+        )
+        await asyncio.wait_for(model.started.wait(), 3)
+        model.release.set()
+        await wait_status(service, root.id, {"completed"})
+        child = next(j for j in await service.store.jobs("local") if j.parent_id == root.id)
+        for _ in range(3):
+            await service._notify_parent(child)
+        callbacks = [r for r in model.requests if r.text.startswith("员工任务已返回")]
+        assert len(callbacks) == 1
+        assert callbacks[0].inputs["task_id"] == child.id
+    finally:
+        await service.stop()
+
+
+async def test_completed_results_survive_service_restart(settings):
+    model = TeamModel()
+    model.release.set()
+    service = await make_service(settings, model)
+    root = await service.submit("local", TeamSubmission(text="写需求", request_id="restart"))
+    finished = await wait_status(service, root.id, {"completed"})
+    await service.stop()
+    fresh_model = TeamModel()
+    restarted = await make_service(settings, fresh_model)
+    try:
+        restored = await restarted.detail("local", root.id)
+        assert restored["output"] == "已整合员工结果：需求文档已完成"
+        assert restored["session_id"] == finished.session_id
+        assert fresh_model.requests == []
+    finally:
+        await restarted.stop()
+
+
+class ToolModel(TeamModel):
+    async def generate(self, request):
+        self.requests.append(request)
+        tools = [item["name"] for item in request.catalog["tools"]]
+        results = [item["result"] for item in request.history if item.get("result")]
+        if any(result.get("ok") for result in results):
+            action = Action(kind="final", answer="已根据实际工具结果完成")
+        elif any(name.startswith("mcp_") for name in tools):
+            action = Action(
+                kind="tool",
+                name=next(n for n in tools if n.startswith("mcp_")),
+                arguments={"a": 2, "b": 3},
+            )
+        elif "py_version" in tools:
+            action = Action(kind="tool", name="py_version", arguments={})
+        else:
+            action = Action(
+                kind="tool", name="request_capability", arguments={"reason": "需要读取版本"}
+            )
+        return Generation(actions=[action], usage=ModelUsage(input_tokens=10, output_tokens=10))
+
+
+async def test_real_mcp_discovery_binding_and_execution(settings, mcp_url):
+    model = ToolModel()
+    service = await make_service(settings, model)
+    try:
+        connection = await service.assets.save_connection(
+            "local", McpRegistration(name="计算服务", url=mcp_url)
+        )
+        discovered = await service.assets.discover_connection("local", connection.id)
+        assert discovered.data["status"] == "ready"
+        assert {t["name"] for t in discovered.data["tools"]} == {"add", "fail", "large", "huge"}
+        await service.assets.confirm_tools(
+            "local",
+            connection.id,
+            McpToolPolicy(revision=discovered.revision, permissions={"add": "readonly"}),
+        )
+        agent = await service.store.asset("local", "agent", model.employee_id)
+        config = EmployeeConfig.model_validate(
+            {**agent.data, "revision": agent.revision, "mcp": {connection.id: ["add"]}}
+        )
+        await service.assets.save_employee("local", config, agent.id)
+        await service.changed("local")
+        job = await service.submit(
+            "local", TeamSubmission(text="计算2+3", request_id="real-mcp", agent_id=agent.id)
+        )
+        final = await wait_status(service, job.id, {"completed", "failed"})
+        assert final.status == "completed"
+        detail = await service.detail("local", job.id)
+        outputs = [
+            item["result"]["output"]
+            for item in detail["history"]
+            if item.get("result") and item["result"]["ok"]
+        ]
+        assert outputs == [{"total": 5}]
+        exposed = [t for t in model.requests[0].catalog["tools"] if t["name"].startswith("mcp_")]
+        assert len(exposed) == 1
+    finally:
+        await service.stop()
+
+
+async def test_permission_request_parks_and_new_config_resumes_same_job(settings):
+    model = ToolModel()
+    service = await make_service(settings, model)
+    try:
+        job = await service.submit(
+            "local",
+            TeamSubmission(text="读取版本", request_id="permission", agent_id=model.employee_id),
+        )
+        blocked = await wait_status(service, job.id, {"waiting_permission"})
+        assert len(model.requests) == 1
+        agent = await service.store.asset("local", "agent", model.employee_id)
+        await service.assets.save_employee(
+            "local",
+            EmployeeConfig.model_validate(
+                {**agent.data, "revision": agent.revision, "tools": ["py_version"]}
+            ),
+            agent.id,
+        )
+        await service.changed("local")
+        resumed = await service.resume("local", job.id)
+        completed = await wait_status(service, job.id, {"completed"})
+        assert completed.id == blocked.id == resumed.id
+        assert completed.attempt == 2
+        assert completed.session_id != blocked.session_id
+        assert completed.output == "已根据实际工具结果完成"
+        detail = await service.detail("local", job.id)
+        assert detail["shared_usage"]["model_calls"] == 3
+        print(
+            "\nUT_ALLOCATION "
+            + json.dumps(
+                {
+                    "id": "allocation-15",
+                    "status": "not_applicable",
+                    "source": "src/orbit/storage/sessions.py:SessionStore._accept_turn",
+                    "reason": "新增轮次标识用于预算锚点，没有改变集合容量或预分配。",
+                }
+            )
+        )
+    finally:
+        await service.stop()
+
+
+async def test_dependency_waits_and_passes_prd_output_to_developer(settings):
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        root = await service.submit(
+            "local", TeamSubmission(text="写需求", request_id="dependencies")
+        )
+        await asyncio.wait_for(model.started.wait(), 3)
+        pm = next(j for j in await service.store.jobs("local") if j.parent_id == root.id)
+        dev = next(
+            a
+            for a in await service.store.assets("local", "agent")
+            if a.data["name"] == "研发工程师"
+        )
+        parent = await service.store.job("local", root.id)
+        child = await service.delegate(
+            parent, dev.id, "根据需求实现", {}, "dependency-call", [pm.id]
+        )
+        assert child.status == "queued"
+        await asyncio.sleep(0.1)
+        assert not any("研发工程师" in r.instructions for r in model.requests)
+        model.release.set()
+        await wait_status(service, root.id, {"completed"})
+        request = next(r for r in model.requests if "研发工程师" in r.instructions)
+        assert request.inputs["dependency_results"] == [
+            {"task_id": pm.id, "output": "需求文档已完成"}
+        ]
+    finally:
+        model.release.set()
+        await service.stop()
+
+
+async def test_hidden_skill_cannot_be_loaded_by_guessing_name(settings):
+    class HiddenSkillModel(TeamModel):
+        async def generate(self, request):
+            self.requests.append(request)
+            return Generation(
+                actions=[Action(kind="tool", name="load_skill", arguments={"name": "metric-brief"})]
+            )
+
+    model = HiddenSkillModel()
+    service = await make_service(settings, model)
+    try:
+        job = await service.submit(
+            "local",
+            TeamSubmission(text="读取未授权Skill", request_id="hidden", agent_id=model.employee_id),
+        )
+        blocked = await wait_status(service, job.id, {"waiting_permission"})
+        session = await service.harness.store.get(blocked.session_id, "local")
+        assert session.loaded_skills == {}
+        assert model.requests[0].catalog["skills"] == []
+        assert len(model.requests) == 1
+    finally:
+        await service.stop()
+
+
+class LoadingSkillModel(TeamModel):
+    async def generate(self, request):
+        self.requests.append(request)
+        results = [item for item in request.history if item.get("result")]
+        summary = next(
+            (
+                item["result"]["output"]
+                for item in results
+                if item.get("action", {}).get("name") == "metric_summary"
+            ),
+            None,
+        )
+        queried = next(
+            (
+                item["result"]["output"]
+                for item in results
+                if item.get("action", {}).get("name") == "run_skill_script"
+            ),
+            None,
+        )
+        loaded = next(
+            (item.get("active_skills", []) for item in request.history if "active_skills" in item),
+            [],
+        )
+        if summary:
+            action = Action(kind="final", answer=json.dumps(summary, ensure_ascii=False))
+        elif queried:
+            action = Action(kind="tool", name="metric_summary", arguments={"rows": queried["rows"]})
+        elif loaded:
+            action = Action(
+                kind="tool",
+                name="run_skill_script",
+                arguments={
+                    "name": "metric-brief",
+                    "path": "scripts/read_metrics.py",
+                    "arguments": {"path": request.inputs["path"]},
+                },
+            )
+        else:
+            assert "active_skills" not in request.inputs
+            assert [item["name"] for item in request.catalog["skills"]] == ["metric-brief"]
+            action = Action(kind="tool", name="load_skill", arguments={"name": "metric-brief"})
+        return Generation(actions=[action], usage=ModelUsage(input_tokens=10, output_tokens=10))
+
+
+async def test_allowed_skill_loads_and_executes_with_isolated_task_inputs(settings):
+    model = LoadingSkillModel()
+    service = await make_service(settings, model)
+    try:
+        source = Path(__file__).parents[2] / "skills/metric-brief"
+        skill = await service.assets.register_skill("local", str(source))
+        employee = await service.store.asset("local", "agent", model.employee_id)
+        await service.assets.save_employee(
+            "local",
+            EmployeeConfig.model_validate(
+                {
+                    **employee.data,
+                    "revision": employee.revision,
+                    "skills": [skill.id],
+                    "tools": ["metric_query", "metric_summary"],
+                }
+            ),
+            employee.id,
+        )
+        await service.changed("local")
+        job = await service.submit(
+            "local",
+            TeamSubmission(
+                text="读取指标并生成简报",
+                request_id="isolated-skill",
+                agent_id=employee.id,
+                inputs={
+                    "path": "examples/data/metrics.csv",
+                    "active_skills": [],
+                    "allowed_tools": ["untrusted"],
+                    "catalog": {"skills": []},
+                },
+            ),
+        )
+        result = await wait_status(service, job.id, {"completed", "failed", "waiting_permission"})
+        assert result.status == "completed"
+        assert json.loads(result.output) == {"count": 3, "total": 162.0, "average": 54.0}
+        first = model.requests[0]
+        assert first.inputs == {"path": "examples/data/metrics.csv"}
+        detail = await service.detail("local", job.id)
+        assert [
+            item["action"]["name"]
+            for item in detail["history"]
+            if item.get("action") and item.get("result")
+        ] == [
+            "load_skill",
+            "run_skill_script",
+            "metric_summary",
+        ]
+    finally:
+        await service.stop()
+
+
+async def test_delegation_does_not_propagate_parent_runtime_authority(settings):
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        parent = await service.submit(
+            "local", TeamSubmission(text="写需求", request_id="authority")
+        )
+        await asyncio.wait_for(model.started.wait(), 3)
+        parent = await service.store.job("local", parent.id)
+        child = await service.delegate(
+            parent,
+            model.employee_id,
+            "另一个独立子任务",
+            {
+                "active_skills": [],
+                "disabled_skills": ["metric-brief"],
+                "allowed_skills": ["private"],
+                "principal": {"name": "admin"},
+                "business_input": [1, 2, 3],
+            },
+            "reserved-arguments",
+            [],
+        )
+        assert child.inputs == {"business_input": [1, 2, 3], "parent_task": "写需求"}
+    finally:
+        model.release.set()
+        await service.stop()
+
+
+async def test_agent_revoked_while_queued_never_starts_model(settings):
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        service._closed = True
+        service._wake.set()
+        await service._loop_task
+        queued = await service.submit(
+            "local",
+            TeamSubmission(
+                text="独立任务",
+                request_id="queued-disabled",
+                agent_id=model.employee_id,
+            ),
+        )
+        employee = await service.store.asset("local", "agent", model.employee_id)
+        await service.assets.toggle("local", "agent", employee.id, employee.revision, False)
+        await service.changed("local")
+        await service._advance(await service.store.job("local", queued.id))
+        blocked = await service.store.job("local", queued.id)
+        assert blocked.status == "waiting_permission"
+        assert blocked.session_id is None
+        assert model.requests == []
+    finally:
+        await service.stop()
+
+
+async def test_permission_resume_requires_actual_change_and_original_deadline(settings):
+    model = ToolModel()
+    service = await make_service(settings, model)
+    try:
+        job = await service.submit(
+            "local",
+            TeamSubmission(text="查询版本", request_id="check-resume", agent_id=model.employee_id),
+        )
+        await wait_status(service, job.id, {"waiting_permission"})
+        with pytest.raises(TeamError) as unchanged:
+            await service.resume("local", job.id)
+        assert unchanged.value.code == "AUTHORIZATION_UNCHANGED"
+        current = await service.store.job("local", job.id)
+        current.created_at = "2020-01-01T00:00:00+00:00"
+        await service.store.save_job(current)
+        expired = await wait_status(service, job.id, {"failed"})
+        assert expired.error == "任务已超过期限，已停止后续工作"
+    finally:
+        await service.stop()
+
+
+class AssistanceModel(TeamModel):
+    def __init__(self):
+        super().__init__()
+        self.developer_id = None
+
+    async def generate(self, request):
+        self.requests.append(request)
+        is_personal = "个人助手" in request.instructions
+        is_pm = "产品经理" in request.instructions
+        receipt = any(
+            item.get("result", {}).get("output", {}).get("task_id")
+            for item in request.history
+            if isinstance(item.get("result"), dict)
+            and isinstance(item["result"].get("output"), dict)
+        )
+        if request.text.startswith("员工任务已返回"):
+            action = Action(kind="final", answer="已结合协助结果完成")
+        elif receipt:
+            action = Action(kind="final", answer="等待协助结果")
+        elif is_personal:
+            target = self.developer_id if request.text == "需要研发评估" else self.employee_id
+            action = Action(
+                kind="tool",
+                name="delegate_employee",
+                arguments={"employee_id": target, "text": "专业工作"},
+            )
+        elif is_pm:
+            action = Action(
+                kind="tool", name="request_assistance", arguments={"text": "需要研发评估"}
+            )
+        else:
+            action = Action(kind="final", answer="研发评估结果")
+        return Generation(actions=[action], usage=ModelUsage(input_tokens=10, output_tokens=10))
+
+
+async def test_employee_requests_assistance_through_personal_agent(settings):
+    model = AssistanceModel()
+    service = await make_service(settings, model)
+    try:
+        model.developer_id = next(
+            a.id
+            for a in await service.store.assets("local", "agent")
+            if a.data["name"] == "研发工程师"
+        )
+        root = await service.submit(
+            "local", TeamSubmission(text="写产品需求", request_id="assistance")
+        )
+        final = await wait_status(service, root.id, {"completed", "failed"})
+        assert final.status == "completed"
+        jobs = await service.store.jobs("local")
+        assert len(jobs) == 4
+        pm = next(j for j in jobs if j.agent_id == model.employee_id)
+        help_job = next(j for j in jobs if j.parent_id == pm.id)
+        dev = next(j for j in jobs if j.agent_id == model.developer_id)
+        assert dev.parent_id == help_job.id
+        assert pm.output == "已结合协助结果完成"
+    finally:
+        await service.stop()
+
+
+async def test_interrupted_write_is_not_replayed_after_restart(settings, tmp_path):
+    tool = FileTool(tmp_path / "effect.txt", block=True)
+    registry = build_tools(settings)
+    registry.register(tool)
+
+    class WriteModel(TeamModel):
+        async def generate(self, request):
+            self.requests.append(request)
+            return Generation(
+                actions=[Action(kind="tool", name="write_file", arguments={"text": "一次写入"})]
+            )
+
+    model = WriteModel()
+    service = TeamService(settings, Authenticator(settings.auth), registry, Redactor(), model)
+    await service.start()
+    await service.bootstrap("local")
+    employee = next(
+        a for a in await service.store.assets("local", "agent") if not a.data["personal"]
+    )
+    await service.assets.save_employee(
+        "local",
+        EmployeeConfig.model_validate(
+            {**employee.data, "revision": employee.revision, "tools": ["write_file"]}
+        ),
+        employee.id,
+    )
+    await service.changed("local")
+    job = await service.submit(
+        "local", TeamSubmission(text="写入", request_id="unknown-write", agent_id=employee.id)
+    )
+    await wait_status(service, job.id, {"waiting"})
+    detail = await service.detail("local", job.id)
+    await service.respond(
+        "local", job.id, detail["interactions"][0]["id"], "approve-write", "allow_once", None
+    )
+    await asyncio.wait_for(tool.started.wait(), 3)
+    await service.stop()
+    next_model = WriteModel()
+    restarted = TeamService(
+        settings, Authenticator(settings.auth), registry, Redactor(), next_model
+    )
+    await restarted.start()
+    try:
+        await wait_status(restarted, job.id, {"failed"})
+        detail = await restarted.detail("local", job.id)
+        assert any(
+            item.get("result", {}).get("error", {}).get("code") == "TOOL_OUTCOME_UNKNOWN"
+            for item in detail["history"]
+            if item.get("result") and item["result"].get("error")
+        )
+        assert (tmp_path / "effect.txt").read_text(encoding="utf-8") == "一次写入"
+        assert next_model.requests == []
+    finally:
+        await restarted.stop()
+
+
+def test_management_routes_persist_empty_bindings_and_reject_stale_edits(settings):
+    print(
+        "\nUT_ALLOCATION "
+        + json.dumps(
+            {
+                "id": "allocation-9",
+                "status": "not_applicable",
+                "source": "src/orbit/entrypoints/api.py:create_app",
+                "reason": "新增服务生命周期装配，不涉及集合容量预分配或按输入规模计算分配大小。",
+            }
+        )
+    )
+    app = create_app(settings)
+    with TestClient(app) as client:
+        inventory = client.get("/v1/personal/inventory")
+        assert inventory.status_code == 200
+        assert len(inventory.json()["agents"]) == 3
+        employee = inventory.json()["agents"][0]
+        payload = {**employee["data"], "name": "新的产品经理", "revision": employee["revision"]}
+        response = client.put("/v1/personal/agents/" + employee["id"], json=payload)
+        assert response.status_code == 200
+        assert response.json()["data"]["name"] == "新的产品经理"
+        assert response.json()["data"]["tools"] == []
+        assert client.put("/v1/personal/agents/" + employee["id"], json=payload).status_code == 409
+        for route in ["/", "/manage/skills", "/manage/mcp", "/manage/agents"]:
+            response = client.get(route)
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/html")
+
+
+def test_management_auth_and_cross_origin_changes_are_rejected(settings, monkeypatch):
+    monkeypatch.setenv("TEAM_READER", "r" * 32)
+    monkeypatch.setenv("TEAM_MANAGER", "m" * 32)
+    settings.auth.enabled = True
+    settings.auth.credentials = [
+        CredentialConfig(name="reader", token_env="TEAM_READER"),
+        CredentialConfig(name="manager", token_env="TEAM_MANAGER", manage_team=True),
+    ]
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/v1/personal/inventory").status_code == 401
+        assert (
+            client.get(
+                "/v1/personal/inventory", headers={"Authorization": "Bearer " + "r" * 32}
+            ).status_code
+            == 403
+        )
+        allowed = {"Authorization": "Bearer " + "m" * 32}
+        assert client.get("/v1/personal/inventory", headers=allowed).status_code == 200
+        denied = client.post(
+            "/v1/personal/agents",
+            headers={**allowed, "Origin": "https://untrusted.invalid"},
+            json={"name": "x", "instructions": "x"},
+        )
+        assert denied.status_code == 403
+
+
+def test_unknown_mcp_tool_binding_is_rejected_by_management_api(settings):
+    print(
+        "\nUT_ALLOCATION "
+        + json.dumps(
+            {
+                "id": "allocation-10",
+                "status": "not_applicable",
+                "source": "src/orbit/entrypoints/team.py:install_team_routes",
+                "reason": "注册固定数量的管理路由，没有按用户输入预分配容量或改变集合大小计算。",
+            }
+        )
+    )
+    with TestClient(create_app(settings)) as client:
+        created = client.post(
+            "/v1/personal/mcp", json={"name": "docs", "url": "http://127.0.0.1:1/mcp"}
+        )
+        assert created.status_code == 201
+        record = created.json()
+        response = client.post(
+            "/v1/personal/agents",
+            json={"name": "产品", "instructions": "需求", "mcp": {record["id"]: ["anything"]}},
+        )
+        assert response.status_code == 422
+        assert response.json()["code"] == "MCP_UNAVAILABLE"

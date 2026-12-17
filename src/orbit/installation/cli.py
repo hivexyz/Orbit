@@ -1,0 +1,149 @@
+"""接入组件命令行：安装 Hook、Hook 回调、同步与导入本地 Skill。"""
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from orbit.installation.component import InstallationComponent
+
+
+def _log_error(profile_path: Path, message: str) -> None:
+    try:
+        profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        state_dir = Path(str(profile.get("state_dir") or profile_path.parent))
+        state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with (state_dir / "hook-errors.log").open("a", encoding="utf-8") as stream:
+            stream.write(message.replace("\n", " ")[:2000] + "\n")
+    except Exception:
+        pass
+
+
+def _print(value: Any) -> None:
+    print(json.dumps(value, ensure_ascii=False, indent=2))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Orbit 接入组件")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    install = subparsers.add_parser("install", help="配置 Hook 并执行连通性检查")
+    install.add_argument("--profile", required=True)
+    install.add_argument("--server", required=True)
+    install.add_argument("--token", required=True)
+    install.add_argument("--installation-id", required=True)
+    install.add_argument(
+        "--engine",
+        default="claude-code",
+        help="执行引擎：claude-code 或 trae-cli（兼容 traex/traecli）",
+    )
+    install.add_argument("--config-dir", required=True)
+    install.add_argument("--skill-dir")
+    install.add_argument("--state-dir", required=True)
+    install.add_argument("--engine-version")
+
+    hook = subparsers.add_parser("hook", help="引擎 Hook 回调入口")
+    hook.add_argument("--profile", required=True)
+    hook.add_argument("--event", required=True)
+    hook.add_argument("--orbit-managed", required=True)
+
+    sync = subparsers.add_parser("sync", help="上传本地队列并同步受管 Skill")
+    sync.add_argument("--profile", required=True)
+    sync.add_argument("--watch", action="store_true")
+    sync.add_argument("--interval", type=float, default=1.5)
+
+    status = subparsers.add_parser("status", help="查看接入组件状态")
+    status.add_argument("--profile", required=True)
+
+    import_skill = subparsers.add_parser("import-skill", help="把本地 Skill 导入 Orbit")
+    import_skill.add_argument("--profile", required=True)
+    import_skill.add_argument("--path", required=True)
+
+    remove = subparsers.add_parser("remove", help="移除 Orbit Hook 并保留用户配置")
+    remove.add_argument("--profile", required=True)
+
+    args = parser.parse_args(argv)
+    if args.command == "install":
+        try:
+            component, result = InstallationComponent.install(
+                Path(args.profile).expanduser(),
+                server_url=args.server,
+                installation_id=args.installation_id,
+                token=args.token,
+                engine=args.engine,
+                config_dir=Path(args.config_dir).expanduser(),
+                skill_dir=Path(args.skill_dir).expanduser() if args.skill_dir else None,
+                state_dir=Path(args.state_dir).expanduser(),
+                engine_version=args.engine_version,
+            )
+        except (ValueError, OSError) as exc:
+            parser.exit(2, f"接入配置失败：{exc}\n")
+        try:
+            _print(result)
+        finally:
+            component.close()
+        return 0
+    if args.command == "hook":
+        profile_path = Path(args.profile).expanduser()
+        try:
+            raw = sys.stdin.read()
+            payload = json.loads(raw) if raw.strip() else {}
+            component = InstallationComponent.from_profile(profile_path)
+            try:
+                result = component.handle_hook(args.event, payload)
+                if result.get("critical"):
+                    try:
+                        component.flush(timeout=1.0)
+                    except Exception:
+                        pass
+            finally:
+                component.close()
+        except Exception as exc:
+            # Hook 失败不能阻断用户原有业务引擎；错误写入本地日志供排查。
+            _log_error(profile_path, f"{args.event}: {type(exc).__name__}: {exc}")
+        return 0
+    if args.command == "sync":
+        component = InstallationComponent.from_profile(Path(args.profile).expanduser())
+        try:
+            if not args.watch:
+                _print(component.sync())
+                return 0
+            while True:
+                try:
+                    _print(component.sync())
+                except Exception as exc:
+                    _log_error(component.profile_path, f"sync: {exc}")
+                time.sleep(max(0.2, args.interval))
+        except KeyboardInterrupt:
+            return 0
+        finally:
+            component.close()
+    if args.command == "status":
+        component = InstallationComponent.from_profile(Path(args.profile).expanduser())
+        try:
+            _print(component.status())
+        finally:
+            component.close()
+        return 0
+    if args.command == "import-skill":
+        component = InstallationComponent.from_profile(Path(args.profile).expanduser())
+        try:
+            _print(component.import_skill(Path(args.path).expanduser()))
+        finally:
+            component.close()
+        return 0
+    if args.command == "remove":
+        component = InstallationComponent.from_profile(Path(args.profile).expanduser())
+        try:
+            _print(component.remove_hooks())
+        finally:
+            component.close()
+        return 0
+    parser.error("未知命令")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

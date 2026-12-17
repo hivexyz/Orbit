@@ -11,7 +11,7 @@ from orbit.agent.context import ExecutionContext
 from orbit.agent.engine import Agent
 from orbit.application.factory import build_tools
 from orbit.application.harness import Harness
-from orbit.config.environment import environment_value
+from orbit.config.environment import environment_value, model_api_key
 from orbit.config.settings import Settings
 from orbit.domain.models import Error, Principal, TaskRecord, TaskRequest, TaskStatus
 from orbit.llm.base import Planner
@@ -50,8 +50,9 @@ class TaskService:
         secrets = self.auth.secrets + [os.environ[name] for name in secret_names]
         planner: Planner
         if settings.planner.kind == "openai":
-            key = environment_value(settings.planner.api_key_env)
-            secrets.append(key)
+            key = model_api_key(settings.planner)
+            if key:
+                secrets.append(key)
             planner = OpenAIPlanner(settings.planner, key)
         else:
             planner = RulePlanner(settings.planner)
