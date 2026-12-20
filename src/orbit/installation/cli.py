@@ -25,7 +25,9 @@ def _print(value: Any) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2))
 
 
-INSTALLATION_COMMANDS = frozenset({"install", "hook", "sync", "status", "import-skill", "remove"})
+INSTALLATION_COMMANDS = frozenset(
+    {"install", "hook", "sync", "work", "status", "import-skill", "remove"}
+)
 
 
 def add_installation_commands(subparsers: Any) -> None:
@@ -53,6 +55,11 @@ def add_installation_commands(subparsers: Any) -> None:
     sync.add_argument("--profile", required=True)
     sync.add_argument("--watch", action="store_true")
     sync.add_argument("--interval", type=float, default=1.5)
+
+    work = subparsers.add_parser("work", help="领取并执行分配到此远端实例的任务")
+    work.add_argument("--profile", required=True)
+    work.add_argument("--interval", type=float, default=1.5)
+    work.add_argument("--once", action="store_true")
 
     status = subparsers.add_parser("status", help="查看接入组件状态")
     status.add_argument("--profile", required=True)
@@ -117,6 +124,29 @@ def run_installation_command(args: argparse.Namespace, parser: argparse.Argument
                 except Exception as exc:
                     _log_error(component.profile_path, f"sync: {exc}")
                 time.sleep(max(0.2, args.interval))
+        except KeyboardInterrupt:
+            return 0
+        finally:
+            component.close()
+    if args.command == "work":
+        from orbit.installation.worker import ExecutionWorker
+
+        component = InstallationComponent.from_profile(Path(args.profile).expanduser())
+        try:
+            worker = ExecutionWorker(component)
+            if args.once:
+                _print(worker.run_once() or {"idle": True})
+                return 0
+            while True:
+                try:
+                    outcome = worker.run_once()
+                    if outcome is None:
+                        time.sleep(max(0.2, args.interval))
+                    else:
+                        _print(outcome)
+                except Exception as exc:
+                    _log_error(component.profile_path, f"work: {type(exc).__name__}: {exc}")
+                    time.sleep(max(0.2, args.interval))
         except KeyboardInterrupt:
             return 0
         finally:

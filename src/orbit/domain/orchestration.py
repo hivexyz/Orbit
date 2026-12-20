@@ -158,3 +158,18 @@ class ResultArtifact(Model):
         else:
             status = "failed"
         return cls(status=status, summary="\n\n".join(summaries), unresolved=unresolved)
+
+
+class RemoteProgressReport(Model):
+    """远端接入实例上报的进度；必须携带本次领取的租约 fencing token。"""
+
+    lease_id: str = Field(min_length=1, max_length=160)
+    event: ExecutionProgress
+
+
+class RemoteCompletionReport(Model):
+    """远端接入实例提交的最终结果物与会话标识。"""
+
+    lease_id: str = Field(min_length=1, max_length=160)
+    artifact: ResultArtifact
+    engine_session_id: str | None = Field(default=None, max_length=256)

@@ -37,7 +37,7 @@ uv run orbit --config config/ferry.yaml serve --host 127.0.0.1 --port 8000
 
 实例卡片的「允许联网检索」开关默认关闭。勾选并保存后，只有该实例在后续派单时会被额外授予 Claude Code 的 `WebSearch` 与 `WebFetch` 权限；不会放开其他工具，也不会影响其他实例。联网内容可能包含不可信指令，只建议给可信的调研任务开启。
 
-当前自动派单只支持 **Claude Code** 实例；TRAE CLI 接入仍只提供 Hook 采集与 Skill 分发。MCP 目前只对 Orbit 托管员工生效，尚未同步到外部实例；外部引擎的模型、MCP 与系统工具权限仍由本机 Claude Code / TRAE CLI 自己管理。外部任务被取消或服务重启中断时，状态会标为失败并要求先核对结果，不会自动重试可能已产生外部副作用的操作。
+当前远端派单只支持运行了 `orbit work` 的 **Claude Code** 实例；TRAE CLI 接入仍只提供 Hook 采集与 Skill 分发。MCP 目前只对 Orbit 托管员工生效，尚未同步到外部实例；外部引擎的模型、MCP 与系统工具权限仍由远端机器上的 Claude Code / TRAE CLI 自己管理。服务端只保管任务和租约，worker 领取后在远端执行；服务重启不会直接判死仍持有租约的任务，但 worker 失联后会在预算耗尽时超时失败并进行人工核对，不会自动重放可能已产生外部副作用的操作。
 
 ## 配置员工能力
 
@@ -166,11 +166,12 @@ orbit install \
 ```bash
 orbit status --profile ~/.orbit-install/profile.json
 orbit sync --profile ~/.orbit-install/profile.json --watch
+orbit work --profile ~/.orbit-install/profile.json
 orbit import-skill --profile ~/.orbit-install/profile.json --path /path/to/my-skill
 orbit remove --profile ~/.orbit-install/profile.json
 ```
 
-`remove` 只移除 Orbit 自有 Hook 条目并保留用户配置。Hook 在断网时先把事件落本地队列，关键事件会立即尝试发送；同步进程负责批量重传、拉取受管 Skill 与回报安装/使用状态。外部 CLI 只配置 Hook 和受管 Skill 目录，不控制系统 Shell 与宿主权限，页面会区分可观察能力与已隔离能力。
+`remove` 只移除 Orbit 自有 Hook 条目并保留用户配置。Hook 在断网时先把事件落本地队列，关键事件会立即尝试发送；同步进程负责批量重传、拉取受管 Skill 与回报安装/使用状态。`orbit work` 是远端任务 worker：它用本实例凭据向 Orbit 领取任务，在**当前机器**运行本机 Claude Code，并把进度、结果和引擎会话 ID 回传；服务进程不会在服务器上启动 Claude Code。worker 与 `sync --watch` 是两个常驻进程，需要分别托管。
 
 `orbit-install` 仍作为兼容别名保留，旧命令和已经写入的 Hook 不受影响。旧的接入命令与新命令等价，例如 `orbit-install status ...` 等同于 `orbit status ...`。
 
@@ -210,7 +211,7 @@ orbit install --help
 2. 用同一个 Orbit 管理账号打开 `/manage/installations`，分别创建实例 `A-研发` 和 `B-研发`。两者可以绑定同一个逻辑 Agent，也可以绑定同一用户下的不同 Agent。
 3. 在 A 上执行 A 实例的命令，在 B 上执行 B 实例的命令。每个实例使用自己的 ID 和凭据，不复制另一台机器的 profile。检查 `--server` 是双方可达的服务地址；页面命令使用当前请求地址生成，从 localhost 打开页面时需要替换该参数。
 4. 安装组件保存本地 profile、合并 Hook 并执行连通性检查；检查成功后实例才显示为已连接。管理端 API 为 `POST /v1/personal/installations`，组件凭自己的凭据调用 `/v1/installations/{installation_id}/probe`，不需要管理账号凭据。
-5. 各自运行 `orbit sync --profile <该实例的配置路径> --watch`。该命令持续同步，但不会自动注册为操作系统后台服务；需要常驻时由目标机器的进程管理方式托管。
+5. 各自运行 `orbit sync --profile <该实例的配置路径> --watch`，并在希望执行任务的机器上另行运行 `orbit work --profile <该实例的配置路径>`。两条命令都不会自动注册为操作系统后台服务；需要常驻时由目标机器的进程管理方式托管。
 6. 在页面分别绑定获准使用的 Skill 和更新策略。两个实例跟随同一 Skill 的发布后，A 的执行经验可以形成新版，B 在同步及后续任务中使用新版。
 
 | 身份 | A / B 示例 | 用途 |
@@ -222,7 +223,7 @@ orbit install --help
 
 一台机器可配置多个实例，但各实例必须有独立的 profile 和状态目录。同一种引擎的多个角色还应使用能被该引擎实际隔离的配置和 Skill 发现范围；把两个实例都挂到同一个全局 Hook 配置，不会自动按角色区分会话。当前组件按实例运行，尚无“机器注册一次、自动管理全部本地 Agent”的设备管理层。
 
-A、B 都是主动连接 Orbit，不需要相互连通，也不需要为接入组件开放入站端口。当前注册支持 Claude Code 和 TRAE CLI；Codex 尚未在实现的支持列表中。接入获得 trace 采集、Skill 同步和角色派单能力；个人助手自动派单目前只支持 Claude Code 实例，TRAE CLI 仍只采集 Trace 和分发 Skill。
+A、B 都是主动连接 Orbit，不需要相互连通，也不需要为接入组件开放入站端口。当前注册支持 Claude Code 和 TRAE CLI；Codex 尚未在实现的支持列表中。接入获得 trace 采集和 Skill 同步能力；只有运行了 `orbit work` 且已连接的 **Claude Code** 实例才能领取并执行远端任务。TRAE CLI 仍只采集 Trace 和分发 Skill。
 
 ### 纳入与分发 Skill
 

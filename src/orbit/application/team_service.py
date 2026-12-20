@@ -29,6 +29,7 @@ from orbit.domain.harness import (
     SessionRecord,
     TurnStatus,
     digest,
+    identifier,
 )
 from orbit.domain.learning import (
     SUPPORTED_ENGINES,
@@ -43,6 +44,8 @@ from orbit.domain.orchestration import (
     ExecutionCheckpoint,
     ExecutionProgress,
     ExecutionRequest,
+    RemoteCompletionReport,
+    RemoteProgressReport,
     ResultArtifact,
     external_resume_eligibility,
 )
@@ -809,7 +812,6 @@ class TeamService:
                 }
                 await self.store.save_job(job, "permission_required")
                 return
-            inputs = dict(job.inputs)
             dependencies = [await self.store.job(job.owner, key) for key in job.dependencies]
             if any(item.status in {"failed", "cancelled"} for item in dependencies):
                 job.status, job.error = "failed", "前置任务未完成，当前步骤未执行"
@@ -817,13 +819,22 @@ class TeamService:
                 return
             if any(item.status != "completed" for item in dependencies):
                 return
+            changed = False
             if dependencies:
-                inputs["dependency_results"] = [
+                dependency_results = [
                     {"task_id": item.id, "output": item.output} for item in dependencies
                 ]
-                job.inputs = inputs
+                if job.inputs.get("dependency_results") != dependency_results:
+                    job.inputs = {**job.inputs, "dependency_results": dependency_results}
+                    changed = True
             if job.executor == "external":
-                await self._start_external(job)
+                if job.progress is None:
+                    job.progress = ExecutionProgress(
+                        phase="queued", message="等待远端接入实例领取任务"
+                    )
+                    changed = True
+                if changed:
+                    await self.store.save_job(job, "job_queued_for_remote")
                 return
             definition, principal = self.compile(job)
             job = await self.store.bind_session(job, definition, principal, self.harness.store)
@@ -831,6 +842,9 @@ class TeamService:
             self.harness._schedule(job.session_id or "", job.owner, job.turn_id or "")
             return
         if job.executor == "external":
+            if job.status == "running" and job.lease_id:
+                # 远端 worker 仍在执行时会主动上报；重启不应直接判死，超时由租约预算兜底。
+                return
             await self._recover_external(job)
             return
         if not job.session_id:
@@ -915,45 +929,128 @@ class TeamService:
         job.artifact = ResultArtifact.from_execution(job.status, job.output, job.error)
         await self.store.save_job(job, "failure_budget_exhausted")
 
-    async def _start_external(self, job: TeamJob) -> None:
-        if job.id in self._external_tasks:
-            return
-        if not job.installation_id:
-            job.status, job.error = "failed", "外部任务没有绑定接入实例"
-            await self.store.save_job(job)
-            return
-        installation = await self.learning.store.installation(job.owner, job.installation_id)
-        if not installation.enabled or installation.connection_state != "connected":
-            job.status, job.error = "failed", "绑定的外部接入实例不可用，请先恢复连接后重新派单"
-            await self.store.save_job(job)
-            return
+    def _execution_request(self, job: TeamJob, installation: AgentInstallation) -> ExecutionRequest:
         backend = self.execution_backends.get(installation.engine)
         if backend is None:
-            job.status, job.error = "failed", f"尚未注册外部执行器：{installation.engine}"
-            await self.store.save_job(job)
-            return
+            raise TeamError(
+                "EXTERNAL_ENGINE_UNSUPPORTED", f"尚未注册外部执行器：{installation.engine}", 422
+            )
         agent = job.snapshot.get("agent", {}).get("data", {})
-        cwd = Path(installation.workdir) if installation.workdir else Path.cwd()
-        allowed_tools = list(backend.web_tools) if installation.web_access else []
-        request = ExecutionRequest(
+        return ExecutionRequest(
             job_id=job.id,
             role=str(agent.get("name", job.agent_id)),
             description=str(agent.get("description", "")),
             instructions=str(agent.get("instructions", "")),
             task=job.text,
             context=dict(job.inputs),
-            workdir=str(cwd),
-            allowed_tools=allowed_tools,
+            # workdir 是远端机器上的路径；未配置时由远端 worker 的启动目录决定。
+            workdir=installation.workdir or ".",
+            allowed_tools=list(backend.web_tools) if installation.web_access else [],
             resume_session_id=job.engine_session_id if job.attempt > 1 else None,
         )
-        job.status, job.waiting_for, job.error = "running", None, None
-        job.progress = ExecutionProgress(phase="starting", message="正在启动 Claude Code…")
-        job = await self.store.save_job(job, "job_started")
-        task = asyncio.create_task(
-            self._run_external(job, request, backend),
-            name="orbit-external-" + job.id,
+
+    async def claim_external_execution(
+        self, installation: AgentInstallation
+    ) -> dict[str, Any] | None:
+        """远端接入实例按自己的凭据领取一条已就绪的外部任务。"""
+        if not installation.enabled or installation.connection_state != "connected":
+            return None
+        pending = await self.store.pending()
+        candidates = sorted(
+            (
+                job
+                for job in pending
+                if job.owner == installation.owner
+                and job.executor == "external"
+                and job.installation_id == installation.id
+                and job.status == "queued"
+            ),
+            key=lambda job: (job.created_at, job.id),
         )
-        self._external_tasks[job.id] = task
+        for job in candidates:
+            if installation.engine not in self.execution_backends:
+                continue
+            if self.capabilities_removed(job):
+                continue
+            if job.dependencies:
+                dependencies = [
+                    await self.store.job(installation.owner, dep) for dep in job.dependencies
+                ]
+                if any(dep.status != "completed" for dep in dependencies):
+                    continue
+                if "dependency_results" not in job.inputs:
+                    continue
+            now = datetime.now(UTC).isoformat()
+            job.status, job.waiting_for, job.error = "running", None, None
+            job.lease_id, job.leased_at = identifier("lease"), now
+            job.budget_started_at = now
+            job.progress = ExecutionProgress(
+                phase="leased", message=f"远端实例「{installation.name}」已领取任务"
+            )
+            try:
+                saved = await self.store.save_job(job, "job_claimed")
+            except TeamError as exc:
+                if exc.code == "STALE_JOB":
+                    continue
+                raise
+            request = self._execution_request(saved, installation)
+            return {
+                "job_id": saved.id,
+                "lease_id": saved.lease_id,
+                "attempt": saved.attempt,
+                "request": request.model_dump(mode="json"),
+            }
+        return None
+
+    async def record_remote_progress(
+        self,
+        installation: AgentInstallation,
+        job_id: str,
+        report: RemoteProgressReport,
+    ) -> dict[str, Any]:
+        job = await self.store.job(installation.owner, job_id)
+        if job.executor != "external" or job.installation_id != installation.id:
+            raise TeamError("EXECUTION_SCOPE", "该执行任务不属于当前接入实例", 403)
+        if job.status in JOB_TERMINAL:
+            return {"accepted": False, "cancelled": job.status == "cancelled"}
+        if job.lease_id != report.lease_id:
+            raise TeamError("LEASE_MISMATCH", "任务租约已失效或已被重新领取", 409)
+        await self._record_external_progress(installation.owner, job_id, report.event)
+        current = await self.store.job(installation.owner, job_id)
+        return {"accepted": True, "cancelled": current.status == "cancelled"}
+
+    async def complete_remote_execution(
+        self,
+        installation: AgentInstallation,
+        job_id: str,
+        report: RemoteCompletionReport,
+    ) -> TeamJob:
+        job = await self.store.job(installation.owner, job_id)
+        if job.executor != "external" or job.installation_id != installation.id:
+            raise TeamError("EXECUTION_SCOPE", "该执行任务不属于当前接入实例", 403)
+        if job.status in JOB_TERMINAL:
+            raise TeamError("TASK_FINISHED", "任务已结束，忽略迟到的执行结果", 409)
+        if job.lease_id != report.lease_id:
+            raise TeamError("LEASE_MISMATCH", "任务租约已失效或已被重新领取", 409)
+        artifact = report.artifact
+        job.waiting_for = None
+        job.lease_id, job.leased_at = None, None
+        if artifact.status == "completed":
+            job.status, job.error = "completed", None
+        elif artifact.status == "cancelled":
+            job.status, job.error = "cancelled", next(iter(artifact.unresolved), "任务已取消")
+        else:
+            job.status = "failed"
+            job.error = next(iter(artifact.unresolved), None) or "远端执行失败"
+        job.output = artifact.summary or None
+        job.artifact = artifact
+        if report.engine_session_id:
+            job.engine_session_id = report.engine_session_id
+        await self.store.save_job(
+            job, "job_completed" if artifact.status == "completed" else "job_failed"
+        )
+        self._wake.set()
+        return job
 
     async def _record_external_progress(
         self, owner: str, job_id: str, event: ExecutionProgress
@@ -987,42 +1084,7 @@ class TeamService:
             except TeamError:
                 log.debug("外部进度更新根任务租约时遇到并发修改：%s", current.root_id)
 
-    async def _run_external(
-        self, job: TeamJob, request: ExecutionRequest, backend: ExecutionBackend
-    ) -> None:
-        try:
-
-            async def on_event(event: ExecutionProgress) -> None:
-                try:
-                    await self._record_external_progress(job.owner, job.id, event)
-                except Exception:
-                    log.warning("记录外部执行进度失败：%s", job.id, exc_info=True)
-
-            try:
-                result = await backend.execute(request, on_event=on_event)
-            except Exception as exc:
-                result = ResultArtifact(status="failed", unresolved=[f"外部执行异常：{exc}"])
-            current = await self.store.job(job.owner, job.id)
-            if current.status in JOB_TERMINAL:
-                return
-            current.waiting_for = None
-            if result.status == "completed":
-                current.status, current.output, current.error = "completed", result.summary, None
-            else:
-                current.status = "failed"
-                current.output = result.summary or None
-                current.error = result.unresolved[0] if result.unresolved else "外部执行失败"
-            current.artifact = result
-            await self.store.save_job(
-                current, "job_completed" if result.status == "completed" else "job_failed"
-            )
-            self._wake.set()
-        finally:
-            self._external_tasks.pop(job.id, None)
-
     async def _recover_external(self, job: TeamJob) -> None:
-        if job.id in self._external_tasks:
-            return
         if job.status == "running":
             job.status = "failed"
             job.error = "服务重启时外部任务被中断，结果未知，请先核对后再重新派单"

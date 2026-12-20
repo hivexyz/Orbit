@@ -24,6 +24,7 @@ from orbit.domain.learning import (
     SkillPolicyUpdate,
 )
 from orbit.domain.models import Model, Principal
+from orbit.domain.orchestration import RemoteCompletionReport, RemoteProgressReport
 from orbit.domain.team import TeamError
 
 
@@ -441,6 +442,34 @@ def install_learning_routes(app: Any, team: TeamService, principal: Any) -> None
     ) -> dict[str, Any]:
         ensure_scope(installation, installation_id)
         return await team.learning.sync(installation, active_run_ids=value.active_run_ids)
+
+    @component.post("/{installation_id}/executions/claim")
+    async def claim_execution(
+        installation_id: str, installation: installation_dep
+    ) -> dict[str, Any]:
+        ensure_scope(installation, installation_id)
+        return {"execution": await team.claim_external_execution(installation)}
+
+    @component.post("/{installation_id}/executions/{job_id}/progress")
+    async def report_execution_progress(
+        installation_id: str,
+        job_id: str,
+        value: RemoteProgressReport,
+        installation: installation_dep,
+    ) -> dict[str, Any]:
+        ensure_scope(installation, installation_id)
+        return await team.record_remote_progress(installation, job_id, value)
+
+    @component.post("/{installation_id}/executions/{job_id}/complete")
+    async def complete_execution(
+        installation_id: str,
+        job_id: str,
+        value: RemoteCompletionReport,
+        installation: installation_dep,
+    ) -> dict[str, Any]:
+        ensure_scope(installation, installation_id)
+        record = await team.complete_remote_execution(installation, job_id, value)
+        return {"ok": True, "job_id": record.id, "status": record.status}
 
     @component.get("/{installation_id}/deliveries/{job_id}/package")
     async def download_delivery(

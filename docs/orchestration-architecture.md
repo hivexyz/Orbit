@@ -20,7 +20,11 @@
 归一为 `ResultArtifact`，TeamService 不再拼引擎参数、不解析引擎专属 JSON。
 TeamService 通过 `execution_backends: {engine -> ExecutionBackend}` 路由；网页工具
 名称等引擎专属能力由 adapter 的 `web_tools` 提供，新增外部引擎只需注册适配器。
-内部 Harness 的 adapter 仍在迁移中，当前仍由 TeamService 直接绑定 session。
+外部任务不通过服务器本机进程执行：TeamService 把 `ExecutionRequest` 留在队列中，
+绑定的远端 `orbit work` worker 用实例凭据调用 claim 接口领取，拿到带 `lease_id`
+的任务后在那台机器运行引擎；进度和最终结果都带回同一个 `lease_id`。服务器用租约
+做 fencing，旧 worker 或过期结果不能覆盖新状态。内部 Harness 的 adapter 仍在迁移中，
+当前仍由 TeamService 直接绑定 session。
 
 ## 状态语义
 
@@ -30,6 +34,8 @@ TeamService 通过 `execution_backends: {engine -> ExecutionBackend}` 路由；�
   但已有草稿时为 `failed + artifact.partial`，界面显示“部分完成”。
 - `notified` 是子任务结果是否已经交付父任务的**交付状态**；它不是成功状态。
 - `progress` / `checkpoints` 是观察数据，不应决定任务是否成功。
+- `lease_id` / `leased_at` 表示远端 worker 本次领取任务的租约；终态或重新领取后
+  旧租约不能再上报进度或提交结果。
 
 ## 不变量
 

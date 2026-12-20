@@ -143,9 +143,11 @@ class TeamJob(Model):
     budget_session_id: str | None = None
     budget_turn_id: str | None = None
     previous_sessions: list[str] = Field(default_factory=list)
-    # orbit = Orbit 自己运行；external = 交给绑定的 Claude Code 接入实例执行。
+    # orbit = Orbit 自己运行；external = 交给绑定的远端接入实例领取执行。
     executor: Literal["orbit", "external"] = "orbit"
     installation_id: str | None = None
+    lease_id: str | None = Field(default=None, max_length=160)
+    leased_at: str | None = None
     created_at: str = Field(default_factory=utc_now)
     updated_at: str = Field(default_factory=utc_now)
 

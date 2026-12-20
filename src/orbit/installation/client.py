@@ -87,6 +87,35 @@ class OrbitClient:
             json_body={"active_run_ids": active_run_ids},
         )
 
+    def claim_execution(self) -> dict[str, Any]:
+        return self._request("POST", f"/v1/installations/{self.installation_id}/executions/claim")
+
+    def report_execution_progress(
+        self, job_id: str, lease_id: str, event: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/v1/installations/{self.installation_id}/executions/{job_id}/progress",
+            json_body={"lease_id": lease_id, "event": event},
+        )
+
+    def complete_execution(
+        self,
+        job_id: str,
+        lease_id: str,
+        artifact: dict[str, Any],
+        engine_session_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/v1/installations/{self.installation_id}/executions/{job_id}/complete",
+            json_body={
+                "lease_id": lease_id,
+                "artifact": artifact,
+                "engine_session_id": engine_session_id,
+            },
+        )
+
     def download_package(self, job_id: str) -> dict[str, Any]:
         return self._request(
             "GET", f"/v1/installations/{self.installation_id}/deliveries/{job_id}/package"

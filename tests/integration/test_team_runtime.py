@@ -12,6 +12,14 @@ from orbit.application.team_service import TeamService
 from orbit.config.models import CredentialConfig
 from orbit.domain.harness import Generation
 from orbit.domain.models import Action, ModelUsage
+from orbit.domain.orchestration import (
+    ExecutionProgress,
+    ExecutionRequest,
+    RemoteCompletionReport,
+    RemoteProgressReport,
+    ResultArtifact,
+    render_execution_prompt,
+)
 from orbit.domain.team import (
     EmployeeConfig,
     McpRegistration,
@@ -71,6 +79,15 @@ async def wait_status(service, job_id, expected, wait_seconds=5):
             job = await service.store.job("local", job_id)
             if job.status in expected:
                 return job
+            await asyncio.sleep(0.02)
+
+
+async def claim_external(service, installation, wait_seconds=5):
+    async with asyncio.timeout(wait_seconds):
+        while True:
+            claim = await service.claim_external_execution(installation)
+            if claim is not None:
+                return claim
             await asyncio.sleep(0.02)
 
 
@@ -831,31 +848,6 @@ async def test_personal_assistant_dispatches_to_connected_external_role(settings
         InstallationRegistration,
         InstallationSkillsUpdate,
     )
-    from orbit.domain.orchestration import (
-        ExecutionProgress,
-        ResultArtifact,
-        render_execution_prompt,
-    )
-
-    class RecordingExecutor:
-        web_tools = ("WebSearch", "WebFetch")
-
-        def __init__(self):
-            self.started = asyncio.Event()
-            self.release = asyncio.Event()
-            self.requests = []
-
-        async def execute(self, request, *, on_event=None):
-            self.requests.append(request)
-            if on_event is not None:
-                await on_event(
-                    ExecutionProgress(
-                        phase="running", message="外部执行中", session_id="engine-session-1"
-                    )
-                )
-            self.started.set()
-            await self.release.wait()
-            return ResultArtifact(status="completed", summary="外部实例已完成")
 
     model = TeamModel()
     service = await make_service(settings, model)
@@ -882,6 +874,7 @@ async def test_personal_assistant_dispatches_to_connected_external_role(settings
         )
         assert connected.connection_state == "connected"
         assert connected.workdir == str(tmp_path)
+        installation = connected
         await service.set_installation_skills(
             "local",
             installation.id,
@@ -889,22 +882,34 @@ async def test_personal_assistant_dispatches_to_connected_external_role(settings
                 agent_revision=external_agent.revision, skills=[], web_access=True
             ),
         )
+        installation = await service.learning.store.installation("local", installation.id)
         personal = next(
             item for item in await service.store.assets("local", "agent") if item.data["personal"]
         )
         assert external_agent.id in personal.data["delegates"]
         model.employee_id = external_agent.id
-        executor = RecordingExecutor()
-        service.external_executor = executor
-        assert service.execution_backends["claude-code"] is executor
 
         root = await service.submit(
             "local", TeamSubmission(text="请外部研发实现功能", request_id="external-root")
         )
-        await asyncio.wait_for(executor.started.wait(), 3)
-        child = next(j for j in await service.store.jobs("local") if j.parent_id == root.id)
+        claim = await claim_external(service, installation)
+        child = await service.store.job("local", claim["job_id"])
+        assert child.parent_id == root.id
         assert child.executor == "external"
         assert child.installation_id == installation.id
+        assert child.lease_id == claim["lease_id"]
+        progress = await service.record_remote_progress(
+            installation,
+            child.id,
+            RemoteProgressReport(
+                lease_id=claim["lease_id"],
+                event=ExecutionProgress(
+                    phase="running", message="外部执行中", session_id="engine-session-1"
+                ),
+            ),
+        )
+        assert progress == {"accepted": True, "cancelled": False}
+        child = await service.store.job("local", child.id)
         assert child.progress is not None and child.progress.message == "外部执行中"
         assert child.engine_session_id == "engine-session-1"
         assert child.checkpoints[-1].message == "外部执行中"
@@ -912,13 +917,21 @@ async def test_personal_assistant_dispatches_to_connected_external_role(settings
         assert child.budget_started_at is not None
         root_after_progress = await service.store.job("local", root.id)
         assert root_after_progress.budget_started_at == child.budget_started_at
-        request = executor.requests[0]
+        request = ExecutionRequest.model_validate(claim["request"])
         prompt = render_execution_prompt(request)
         assert "外部研发" in prompt and "负责外部代码实现和验证" in prompt
         assert request.workdir == str(tmp_path)
         assert request.allowed_tools == ["WebSearch", "WebFetch"]
 
-        executor.release.set()
+        completed = await service.complete_remote_execution(
+            installation,
+            child.id,
+            RemoteCompletionReport(
+                lease_id=claim["lease_id"],
+                artifact=ResultArtifact(status="completed", summary="外部实例已完成"),
+            ),
+        )
+        assert completed.status == "completed"
         finished = await wait_status(service, root.id, {"completed"})
         child = await service.store.job("local", child.id)
         assert child.status == "completed"
@@ -935,17 +948,6 @@ async def test_personal_assistant_dispatches_to_connected_external_role(settings
 
 async def test_existing_internal_role_uses_connected_instance_when_bound(settings, tmp_path):
     from orbit.domain.learning import InstallationProbe, InstallationRegistration
-    from orbit.domain.orchestration import ResultArtifact
-
-    class ImmediateExecutor:
-        web_tools = ("WebSearch", "WebFetch")
-
-        def __init__(self):
-            self.requests = []
-
-        async def execute(self, request, *, on_event=None):
-            self.requests.append(request)
-            return ResultArtifact(status="completed", summary="实例代产品经理完成")
 
     model = TeamModel()
     service = await make_service(settings, model)
@@ -961,21 +963,30 @@ async def test_existing_internal_role_uses_connected_instance_when_bound(setting
         )
         assert bound_agent.id == model.employee_id
         nonce = await service.learning.issue_probe("local", installation.id)
-        await service.learning.complete_probe(
+        installation = await service.learning.complete_probe(
             installation,
             InstallationProbe(nonce=nonce["nonce"], engine_version="2.1.145"),
         )
-        executor = ImmediateExecutor()
-        service.external_executor = executor
         root = await service.submit(
             "local", TeamSubmission(text="请产品经理梳理需求", request_id="existing-role")
+        )
+        claim = await claim_external(service, installation)
+        child = await service.store.job("local", claim["job_id"])
+        assert child.parent_id == root.id
+        await service.complete_remote_execution(
+            installation,
+            child.id,
+            RemoteCompletionReport(
+                lease_id=claim["lease_id"],
+                artifact=ResultArtifact(status="completed", summary="实例代产品经理完成"),
+            ),
         )
         finished = await wait_status(service, root.id, {"completed"})
         child = next(j for j in await service.store.jobs("local") if j.parent_id == root.id)
         assert child.executor == "external"
         assert child.installation_id == installation.id
-        assert executor.requests and executor.requests[0].role == "产品经理"
-        assert executor.requests[0].allowed_tools == []
+        assert claim["request"]["role"] == "产品经理"
+        assert claim["request"]["allowed_tools"] == []
         assert finished.output == "已整合员工结果：实例代产品经理完成"
     finally:
         await service.stop()
@@ -1076,25 +1087,6 @@ async def test_task_failure_budget_breaks_repeated_model_response_limit(settings
 
 async def test_external_root_can_resume_from_saved_engine_session(settings, tmp_path):
     from orbit.domain.learning import InstallationProbe, InstallationRegistration
-    from orbit.domain.orchestration import ExecutionProgress, ResultArtifact
-
-    class ResumableExecutor:
-        web_tools = ("WebSearch", "WebFetch")
-
-        def __init__(self):
-            self.requests = []
-            self.summaries = ["第一次结果", "第二次结果"]
-
-        async def execute(self, request, *, on_event=None):
-            index = len(self.requests)
-            self.requests.append(request)
-            if on_event is not None:
-                await on_event(
-                    ExecutionProgress(
-                        phase="running", message="执行中", session_id="session-to-resume"
-                    )
-                )
-            return ResultArtifact(status="completed", summary=self.summaries[index])
 
     model = TeamModel()
     service = await make_service(settings, model)
@@ -1108,12 +1100,10 @@ async def test_external_root_can_resume_from_saved_engine_session(settings, tmp_
             ),
         )
         nonce = await service.learning.issue_probe("local", installation.id)
-        await service.learning.complete_probe(
+        installation = await service.learning.complete_probe(
             installation,
             InstallationProbe(nonce=nonce["nonce"], engine_version="2.1.145"),
         )
-        executor = ResumableExecutor()
-        service.external_executor = executor
         root = await service.submit(
             "local",
             TeamSubmission(
@@ -1122,11 +1112,30 @@ async def test_external_root_can_resume_from_saved_engine_session(settings, tmp_
                 agent_id=external_agent.id,
             ),
         )
+        claim = await claim_external(service, installation)
+        assert claim["request"]["resume_session_id"] is None
+        await service.record_remote_progress(
+            installation,
+            claim["job_id"],
+            RemoteProgressReport(
+                lease_id=claim["lease_id"],
+                event=ExecutionProgress(
+                    phase="running", message="执行中", session_id="session-to-resume"
+                ),
+            ),
+        )
+        await service.complete_remote_execution(
+            installation,
+            claim["job_id"],
+            RemoteCompletionReport(
+                lease_id=claim["lease_id"],
+                artifact=ResultArtifact(status="completed", summary="第一次结果"),
+            ),
+        )
         first = await wait_status(service, root.id, {"completed"})
         assert first.output == "第一次结果"
         assert first.attempt == 1
         assert first.engine_session_id == "session-to-resume"
-        assert executor.requests[0].resume_session_id is None
         assert (await service.detail("local", root.id))["resume_external_available"] is False
         await asyncio.sleep(0.05)
 
@@ -1142,9 +1151,18 @@ async def test_external_root_can_resume_from_saved_engine_session(settings, tmp_
         assert resumed.status == "queued" and resumed.attempt == 2
         assert resumed.engine_session_id == "session-to-resume"
         assert resumed.budget_started_at is not None
+        second_claim = await claim_external(service, installation)
+        assert second_claim["request"]["resume_session_id"] == "session-to-resume"
+        await service.complete_remote_execution(
+            installation,
+            second_claim["job_id"],
+            RemoteCompletionReport(
+                lease_id=second_claim["lease_id"],
+                artifact=ResultArtifact(status="completed", summary="第二次结果"),
+            ),
+        )
         again = await wait_status(service, root.id, {"completed"})
         assert again.output == "第二次结果"
         assert again.artifact is not None and again.artifact.status == "completed"
-        assert executor.requests[1].resume_session_id == "session-to-resume"
     finally:
         await service.stop()

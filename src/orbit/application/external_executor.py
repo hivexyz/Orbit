@@ -22,6 +22,10 @@ from orbit.domain.orchestration import (
 log = logging.getLogger(__name__)
 
 
+class ExecutionCancelled(asyncio.CancelledError):
+    """服务端已取消/结束该任务；用于中止远端 worker 持有的本地引擎进程。"""
+
+
 @dataclass(frozen=True)
 class ExternalExecutionResult:
     ok: bool
