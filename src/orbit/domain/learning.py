@@ -66,6 +66,8 @@ class AgentInstallation(Model):
     name: str = Field(min_length=1, max_length=80)
     engine: str = Field(min_length=1, max_length=64)
     agent_id: str = Field(min_length=1, max_length=128)
+    workdir: str | None = Field(default=None, max_length=2048)
+    web_access: bool = False
     enabled: bool = True
     connection_state: ConnectionState = "registered"
     engine_version: str | None = Field(default=None, max_length=128)
@@ -413,7 +415,14 @@ class OutboxEvent(Model):
 class InstallationRegistration(Model):
     name: str = Field(min_length=1, max_length=80)
     engine: str = Field(min_length=1, max_length=64)
-    agent_id: str = Field(min_length=1, max_length=128)
+    # 省略 agent_id 时，服务端会为这次接入创建一个同名外部 Agent。
+    agent_id: str | None = Field(default=None, min_length=1, max_length=128)
+    # 新建外部角色时的职责描述、执行要求和 Claude Code 工作目录。
+    description: str = Field(default="", max_length=1000)
+    instructions: str | None = Field(default=None, max_length=24000)
+    workdir: str | None = Field(default=None, max_length=2048)
+    # 新 Agent 的初始 Skill 授权；同时以“跟随更新”绑定到这个接入实例。
+    skills: list[str] = Field(default_factory=list, max_length=32)
 
     @field_validator("name")
     @classmethod
@@ -421,6 +430,25 @@ class InstallationRegistration(Model):
         if not value.strip():
             raise ValueError("接入实例名称不能为空")
         return value.strip()
+
+    @field_validator("skills")
+    @classmethod
+    def unique_skills(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(value))
+
+
+class InstallationSkillsUpdate(Model):
+    """实例卡片修改 Skill：写入绑定 Agent 的授权，并补齐该实例的安装关系。"""
+
+    agent_revision: int = Field(ge=1)
+    skills: list[str] = Field(default_factory=list, max_length=32)
+    workdir: str | None = Field(default=None, max_length=2048)
+    web_access: bool | None = None
+
+    @field_validator("skills")
+    @classmethod
+    def unique_skills(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(value))
 
 
 class InstallationProbe(Model):

@@ -7,6 +7,7 @@ from pathlib import Path
 import yaml
 from pydantic import Field, PrivateAttr, model_validator
 
+from orbit.config.environment import load_dotenv_file, model_env_settings
 from orbit.config.models import (
     AuthConfig,
     LearningConfig,
@@ -42,13 +43,22 @@ class Settings(Model):
         return self
 
     @classmethod
-    def load(cls, path: str | Path) -> "Settings":
+    def load(cls, path: str | Path, *, env_file: str | Path | None = Path(".env")) -> "Settings":
+        if env_file is not None:
+            load_dotenv_file(env_file)
         source = Path(path).resolve(strict=True)
         if source.stat().st_size > 1024 * 1024:
             raise ValueError("配置文件不能超过 1 MiB")
         raw = yaml.safe_load(source.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
             raise ValueError("配置文件顶层必须是对象")
+        env_model = model_env_settings()
+        if env_model:
+            planner = raw.get("planner")
+            if planner is None and "planner" not in raw:
+                planner = {}
+            if isinstance(planner, dict):
+                raw["planner"] = {**env_model, **planner}
         settings = cls.model_validate(raw)
         settings._config_dir = source.parent
         settings.runtime.database = str(settings.resolve_path(settings.runtime.database))

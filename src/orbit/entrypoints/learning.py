@@ -16,6 +16,7 @@ from orbit.domain.learning import (
     FeedbackSubmission,
     InstallationProbe,
     InstallationRegistration,
+    InstallationSkillsUpdate,
     RollbackRequest,
     RunReceipt,
     RunRegistration,
@@ -118,7 +119,7 @@ def install_learning_routes(app: Any, team: TeamService, principal: Any) -> None
     async def create_installation(
         value: InstallationRegistration, request: Request, user: user_dep
     ) -> dict[str, Any]:
-        record, token = await team.learning.create_installation(user.name, value)
+        record, token, agent = await team.provision_installation(user.name, value)
         base = str(request.base_url).rstrip("/")
         if record.engine == "trae-cli":
             config_dir, skill_dir, profile = (
@@ -134,7 +135,7 @@ def install_learning_routes(app: Any, team: TeamService, principal: Any) -> None
             )
         command = " ".join(
             [
-                "orbit-install install",
+                "orbit install",
                 f"--server {shlex.quote(base)}",
                 f"--token {shlex.quote(token)}",
                 f"--installation-id {shlex.quote(record.id)}",
@@ -147,6 +148,7 @@ def install_learning_routes(app: Any, team: TeamService, principal: Any) -> None
         )
         return {
             "installation": _public_installation(record),
+            "agent": agent.model_dump(exclude={"owner"}),
             "token": token,
             "install_command": command,
         }
@@ -182,6 +184,17 @@ def install_learning_routes(app: Any, team: TeamService, principal: Any) -> None
     ) -> dict[str, Any]:
         binding = await team.learning.create_binding(user.name, installation_id, value)
         return await _binding_payload(team, user.name, binding)
+
+    @router.put("/installations/{installation_id}/skills")
+    async def set_installation_skills(
+        installation_id: str, value: InstallationSkillsUpdate, user: user_dep
+    ) -> dict[str, Any]:
+        agent = await team.set_installation_skills(user.name, installation_id, value)
+        record = await team.learning.store.installation(user.name, installation_id)
+        return {
+            "installation": _public_installation(record),
+            "agent": agent.model_dump(exclude={"owner"}),
+        }
 
     @router.put("/bindings/{binding_id}")
     async def update_binding(

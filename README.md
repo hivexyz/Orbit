@@ -138,29 +138,27 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/v1/tasks/$($task.task_id)"
 
 ## 4. 配置模型并运行 Agent Skill
 
-编辑 `config/agent-skills.yaml` 中的模型配置：
-
-```yaml
-planner:
-  kind: openai
-  base_url: https://api.openai.com/v1
-  model: gpt-4o-mini
-  api_key_env: ORBIT_MODEL_API_KEY
-```
-
-使用其他兼容 OpenAI API 的服务时，修改 `base_url` 和 `model` 为实际地址与模型名称。凭据从 `api_key_env` 指定的环境变量读取。当前程序不自动加载 `.env` 文件，请在启动进程前设置环境变量。
-
-Linux / macOS：
-
-```bash
-export ORBIT_MODEL_API_KEY="你的模型服务密钥"
-```
-
-Windows PowerShell：
+模型连接从项目根目录的 `.env` 读取（该文件已被 Git 忽略）。首次使用时复制模板并填写
+`ORBIT_MODEL_BASE_URL`、`ORBIT_MODEL_NAME` 和 `ORBIT_MODEL_API_KEY`：
 
 ```powershell
-$env:ORBIT_MODEL_API_KEY = "你的模型服务密钥"
+Copy-Item .env.example .env
 ```
+
+```dotenv
+ORBIT_MODEL_BASE_URL=https://api.openai.com/v1
+ORBIT_MODEL_NAME=gpt-4o-mini
+ORBIT_MODEL_API_KEY=你的模型服务密钥
+```
+
+`config/agent-skills.yaml` 不再写死模型地址和模型名称，由前两个变量提供，未设置时沿用内置默认值；
+使用其他兼容 OpenAI API 的服务时修改这里即可。`uv run orbit` 会自动加载当前目录的 `.env`，
+且不覆盖启动进程时显式设置的同名环境变量，因此也可以直接在 PowerShell 中用
+`$env:ORBIT_MODEL_API_KEY = "你的模型服务密钥"`（Linux / macOS 用 `export`）注入。
+
+`.env` 只补全 YAML 中未显式设置的 `base_url` 和 `model`。其他已经写了这两项的配置
+（例如 `config/ferry.yaml`）仍以 YAML 为准，不受这两个变量影响；凭据仍由各配置的
+`api_key_env` 指定从哪个环境变量读取。
 
 先查看可用 Skill 及其指令：
 
@@ -271,7 +269,7 @@ Compose 使用非 root 用户、只读根文件系统和持久化数据库卷。
 | 现象 | 处理方法 |
 | --- | --- |
 | `No module named orbit` 或找不到 `orbit` 命令 | 确认使用正确虚拟环境，并执行 `python -m pip install --no-deps -e .` |
-| 提示缺少 `ORBIT_MODEL_API_KEY` | 在启动 Orbit 的同一个终端设置环境变量；只体验 Workflow 时使用默认配置 |
+| 提示缺少 `ORBIT_MODEL_API_KEY` | 在项目根目录的 `.env` 或启动 Orbit 的同一个终端设置变量；只体验 Workflow 时使用默认配置 |
 | 默认模式提示需要模型 | 使用 `--workflow` 运行固定流程，或切换到已配置模型的 `agent-skills.yaml` |
 | 提示已有服务持有数据库 | 通过已运行服务的 API 提交，或停止该服务；独立服务使用不同数据库 |
 | 路径参数被拒绝 | 核对工具的 `workdir`、`allowed_paths`、`denied_paths`，并从项目根目录运行示例 |

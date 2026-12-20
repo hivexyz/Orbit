@@ -100,6 +100,9 @@ async def test_async_employee_does_not_block_conversation_and_result_resumes_par
         model.release.set()
         finished = await wait_status(service, root.id, {"completed"})
         assert finished.output == "已整合员工结果：需求文档已完成"
+        assert finished.budget_started_at is not None
+        assert finished.checkpoints[-1].phase == "aggregating"
+        assert "产品经理" in finished.checkpoints[-1].message
         employee = next(j for j in await service.store.jobs("local") if j.parent_id == root.id)
         assert employee.status == "completed"
         assert employee.notified
@@ -618,6 +621,8 @@ async def test_permission_resume_requires_actual_change_and_original_deadline(se
         await service.store.save_job(current)
         expired = await wait_status(service, job.id, {"failed"})
         assert expired.error == "任务已超过期限，已停止后续工作"
+        assert expired.artifact is not None
+        assert expired.artifact.status in {"failed", "partial"}
     finally:
         await service.stop()
 
@@ -818,3 +823,328 @@ def test_unknown_mcp_tool_binding_is_rejected_by_management_api(settings):
         )
         assert response.status_code == 422
         assert response.json()["code"] == "MCP_UNAVAILABLE"
+
+
+async def test_personal_assistant_dispatches_to_connected_external_role(settings, tmp_path):
+    from orbit.domain.learning import (
+        InstallationProbe,
+        InstallationRegistration,
+        InstallationSkillsUpdate,
+    )
+    from orbit.domain.orchestration import (
+        ExecutionProgress,
+        ResultArtifact,
+        render_execution_prompt,
+    )
+
+    class RecordingExecutor:
+        web_tools = ("WebSearch", "WebFetch")
+
+        def __init__(self):
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+            self.requests = []
+
+        async def execute(self, request, *, on_event=None):
+            self.requests.append(request)
+            if on_event is not None:
+                await on_event(
+                    ExecutionProgress(
+                        phase="running", message="外部执行中", session_id="engine-session-1"
+                    )
+                )
+            self.started.set()
+            await self.release.wait()
+            return ResultArtifact(status="completed", summary="外部实例已完成")
+
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        installation, _, external_agent = await service.provision_installation(
+            "local",
+            InstallationRegistration(
+                name="外部研发",
+                engine="claude-code",
+                description="负责外部代码实现和验证",
+                instructions="使用 Claude Code 完成实现并报告结果",
+                workdir=str(tmp_path),
+            ),
+        )
+        nonce = await service.learning.issue_probe("local", installation.id)
+        connected = await service.learning.complete_probe(
+            installation,
+            InstallationProbe(
+                nonce=nonce["nonce"],
+                engine_version="2.1.145",
+                capabilities={"events": ["SessionStart", "Stop"]},
+                config_state={},
+            ),
+        )
+        assert connected.connection_state == "connected"
+        assert connected.workdir == str(tmp_path)
+        await service.set_installation_skills(
+            "local",
+            installation.id,
+            InstallationSkillsUpdate(
+                agent_revision=external_agent.revision, skills=[], web_access=True
+            ),
+        )
+        personal = next(
+            item for item in await service.store.assets("local", "agent") if item.data["personal"]
+        )
+        assert external_agent.id in personal.data["delegates"]
+        model.employee_id = external_agent.id
+        executor = RecordingExecutor()
+        service.external_executor = executor
+        assert service.execution_backends["claude-code"] is executor
+
+        root = await service.submit(
+            "local", TeamSubmission(text="请外部研发实现功能", request_id="external-root")
+        )
+        await asyncio.wait_for(executor.started.wait(), 3)
+        child = next(j for j in await service.store.jobs("local") if j.parent_id == root.id)
+        assert child.executor == "external"
+        assert child.installation_id == installation.id
+        assert child.progress is not None and child.progress.message == "外部执行中"
+        assert child.engine_session_id == "engine-session-1"
+        assert child.checkpoints[-1].message == "外部执行中"
+        assert child.checkpoints[-1].attempt == 1
+        assert child.budget_started_at is not None
+        root_after_progress = await service.store.job("local", root.id)
+        assert root_after_progress.budget_started_at == child.budget_started_at
+        request = executor.requests[0]
+        prompt = render_execution_prompt(request)
+        assert "外部研发" in prompt and "负责外部代码实现和验证" in prompt
+        assert request.workdir == str(tmp_path)
+        assert request.allowed_tools == ["WebSearch", "WebFetch"]
+
+        executor.release.set()
+        finished = await wait_status(service, root.id, {"completed"})
+        child = await service.store.job("local", child.id)
+        assert child.status == "completed"
+        assert child.output == "外部实例已完成"
+        assert child.notified
+        assert finished.output == "已整合员工结果：外部实例已完成"
+        returned = [
+            request for request in model.requests if request.text.startswith("员工任务已返回")
+        ]
+        assert returned and returned[-1].inputs["artifact"]["status"] == "completed"
+    finally:
+        await service.stop()
+
+
+async def test_existing_internal_role_uses_connected_instance_when_bound(settings, tmp_path):
+    from orbit.domain.learning import InstallationProbe, InstallationRegistration
+    from orbit.domain.orchestration import ResultArtifact
+
+    class ImmediateExecutor:
+        web_tools = ("WebSearch", "WebFetch")
+
+        def __init__(self):
+            self.requests = []
+
+        async def execute(self, request, *, on_event=None):
+            self.requests.append(request)
+            return ResultArtifact(status="completed", summary="实例代产品经理完成")
+
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        installation, _, bound_agent = await service.provision_installation(
+            "local",
+            InstallationRegistration(
+                name="产品经理的 Claude 实例",
+                engine="claude-code",
+                agent_id=model.employee_id,
+                workdir=str(tmp_path),
+            ),
+        )
+        assert bound_agent.id == model.employee_id
+        nonce = await service.learning.issue_probe("local", installation.id)
+        await service.learning.complete_probe(
+            installation,
+            InstallationProbe(nonce=nonce["nonce"], engine_version="2.1.145"),
+        )
+        executor = ImmediateExecutor()
+        service.external_executor = executor
+        root = await service.submit(
+            "local", TeamSubmission(text="请产品经理梳理需求", request_id="existing-role")
+        )
+        finished = await wait_status(service, root.id, {"completed"})
+        child = next(j for j in await service.store.jobs("local") if j.parent_id == root.id)
+        assert child.executor == "external"
+        assert child.installation_id == installation.id
+        assert executor.requests and executor.requests[0].role == "产品经理"
+        assert executor.requests[0].allowed_tools == []
+        assert finished.output == "已整合员工结果：实例代产品经理完成"
+    finally:
+        await service.stop()
+
+
+class ReplayingDelegateModel(TeamModel):
+    """模拟模型在同一次根任务里重复提交相同的派单。"""
+
+    def __init__(self):
+        super().__init__()
+        self.personal_calls = 0
+
+    async def generate(self, request):
+        self.requests.append(request)
+        usage = ModelUsage(input_tokens=10, output_tokens=10)
+        if "个人助手" in request.instructions:
+            if request.text.startswith("员工任务已返回"):
+                return Generation(
+                    actions=[
+                        Action(
+                            kind="final",
+                            answer="已整合员工结果：" + str(request.inputs.get("output")),
+                        )
+                    ],
+                    usage=usage,
+                )
+            self.personal_calls += 1
+            if self.personal_calls <= 2:
+                return Generation(
+                    actions=[
+                        Action(
+                            kind="tool",
+                            name="delegate_employee",
+                            arguments={"employee_id": self.employee_id, "text": "完成需求文档"},
+                        )
+                    ],
+                    usage=usage,
+                )
+            return Generation(actions=[Action(kind="final", answer="已安排")], usage=usage)
+        return Generation(actions=[Action(kind="final", answer="员工结果")], usage=usage)
+
+
+async def test_repeated_delegation_in_same_root_reuses_active_work(settings):
+    model = ReplayingDelegateModel()
+    service = await make_service(settings, model)
+    try:
+        root = await service.submit(
+            "local", TeamSubmission(text="写需求", request_id="replayed-delegation")
+        )
+        finished = await wait_status(service, root.id, {"completed"})
+        jobs = await service.store.jobs("local")
+        children = [job for job in jobs if job.parent_id == root.id]
+        assert len(children) == 1
+        assert children[0].work_key is not None
+        assert finished.output == "已整合员工结果：员工结果"
+        detail = await service.detail("local", root.id)
+        delegate_calls = [
+            item
+            for item in detail["history"]
+            if isinstance(item.get("action"), dict)
+            and item["action"].get("name") == "delegate_employee"
+        ]
+        assert len(delegate_calls) == 2
+    finally:
+        await service.stop()
+
+
+async def test_task_failure_budget_breaks_repeated_model_response_limit(settings):
+    from orbit.llm.base import PlanningError
+
+    class FailingModel:
+        def __init__(self):
+            self.calls = 0
+
+        async def generate(self, request):
+            self.calls += 1
+            await asyncio.sleep(0.05)
+            raise PlanningError("模型流超过响应上限", "MODEL_RESPONSE_LIMIT")
+
+        async def close(self):
+            pass
+
+    settings.runtime.harness_budget.max_errors = 50
+    model = FailingModel()
+    service = await make_service(settings, model)
+    try:
+        root = await service.submit(
+            "local", TeamSubmission(text="会反复失败的任务", request_id="failure-budget")
+        )
+        failed = await wait_status(service, root.id, {"failed"}, wait_seconds=8)
+        assert failed.error and "MODEL_RESPONSE_LIMIT" in failed.error
+        assert failed.budget_state.failure_counts["MODEL_RESPONSE_LIMIT"] >= 3
+        assert failed.artifact is not None and failed.artifact.status == "failed"
+        assert model.calls < 8
+    finally:
+        await service.stop()
+
+
+async def test_external_root_can_resume_from_saved_engine_session(settings, tmp_path):
+    from orbit.domain.learning import InstallationProbe, InstallationRegistration
+    from orbit.domain.orchestration import ExecutionProgress, ResultArtifact
+
+    class ResumableExecutor:
+        web_tools = ("WebSearch", "WebFetch")
+
+        def __init__(self):
+            self.requests = []
+            self.summaries = ["第一次结果", "第二次结果"]
+
+        async def execute(self, request, *, on_event=None):
+            index = len(self.requests)
+            self.requests.append(request)
+            if on_event is not None:
+                await on_event(
+                    ExecutionProgress(
+                        phase="running", message="执行中", session_id="session-to-resume"
+                    )
+                )
+            return ResultArtifact(status="completed", summary=self.summaries[index])
+
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        installation, _, external_agent = await service.provision_installation(
+            "local",
+            InstallationRegistration(
+                name="可直接派单的外部角色",
+                engine="claude-code",
+                workdir=str(tmp_path),
+            ),
+        )
+        nonce = await service.learning.issue_probe("local", installation.id)
+        await service.learning.complete_probe(
+            installation,
+            InstallationProbe(nonce=nonce["nonce"], engine_version="2.1.145"),
+        )
+        executor = ResumableExecutor()
+        service.external_executor = executor
+        root = await service.submit(
+            "local",
+            TeamSubmission(
+                text="外部根任务",
+                request_id="external-root-resume",
+                agent_id=external_agent.id,
+            ),
+        )
+        first = await wait_status(service, root.id, {"completed"})
+        assert first.output == "第一次结果"
+        assert first.attempt == 1
+        assert first.engine_session_id == "session-to-resume"
+        assert executor.requests[0].resume_session_id is None
+        assert (await service.detail("local", root.id))["resume_external_available"] is False
+        await asyncio.sleep(0.05)
+
+        interrupted = await service.store.job("local", root.id)
+        interrupted.status = "failed"
+        interrupted.error = "服务重启时外部任务被中断，结果未知，请先核对后再重新派单"
+        interrupted.artifact = None
+        interrupted.notified = False
+        await service.store.save_job(interrupted, "simulated_interrupt")
+        assert (await service.detail("local", root.id))["resume_external_available"] is True
+
+        resumed = await service.resume_external("local", root.id)
+        assert resumed.status == "queued" and resumed.attempt == 2
+        assert resumed.engine_session_id == "session-to-resume"
+        assert resumed.budget_started_at is not None
+        again = await wait_status(service, root.id, {"completed"})
+        assert again.output == "第二次结果"
+        assert again.artifact is not None and again.artifact.status == "completed"
+        assert executor.requests[1].resume_session_id == "session-to-resume"
+    finally:
+        await service.stop()

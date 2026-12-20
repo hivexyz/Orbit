@@ -61,8 +61,18 @@ def install_team_routes(
         )
 
     @router.get("/inventory")
-    async def inventory(user: user_dep) -> dict[str, Any]:
+    async def inventory(
+        user: user_dep, bootstrap: Annotated[bool, Query()] = True
+    ) -> dict[str, Any]:
+        if bootstrap:
+            await team.bootstrap(user.name)
+        return await team.assets.inventory(user.name)
+
+    @router.post("/team/enable")
+    async def enable_team(user: user_dep) -> dict[str, Any]:
+        """按需启用个人助理团队；仅接入外部 Agent 的用户不会自动创建默认员工。"""
         await team.bootstrap(user.name)
+        await team.changed(user.name)
         return await team.assets.inventory(user.name)
 
     @router.get("/status")
@@ -167,6 +177,11 @@ def install_team_routes(
     @router.post("/tasks/{task_id}/resume")
     async def resume(task_id: str, user: user_dep) -> dict:
         record = await team.resume(user.name, task_id)
+        return record.model_dump(exclude={"owner", "snapshot"})
+
+    @router.post("/tasks/{task_id}/resume-external")
+    async def resume_external(task_id: str, user: user_dep) -> dict:
+        record = await team.resume_external(user.name, task_id)
         return record.model_dump(exclude={"owner", "snapshot"})
 
     @router.post("/tasks/{task_id}/reply", status_code=202)

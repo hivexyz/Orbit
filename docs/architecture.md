@@ -1,5 +1,9 @@
 # Orbit 执行架构与运维边界
 
+个人工作台的团队任务、结果物、执行器端口和阶段预算见
+[个人 Agent 编排架构](orchestration-architecture.md)。它与会话 Harness 共享存储和
+权限边界，但把工作单元、单次尝试和结果交付分开建模。
+
 ## Python Harness 会话架构
 
 0.3 的多轮会话从 `orbit.sdk.Harness` 或 `/v1/sessions` 进入。`SessionRuntime` 管理持久化工具队列与状态转换，`SessionDispatcher` 做权限、参数、版本和后端选择，`SessionStore` 把状态、历史、事件与收据原子提交。模型接口只生成动作，工具不拥有会话控制权。

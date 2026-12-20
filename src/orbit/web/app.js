@@ -11,7 +11,7 @@ const state = {
 };
 const labels = {
   queued: "排队中", running: "执行中", waiting: "等待处理", waiting_permission: "需要授权",
-  completed: "已完成", failed: "未完成", cancelled: "已取消", ready: "可连接",
+  completed: "已完成", partial: "部分完成", failed: "未完成", cancelled: "已取消", ready: "可连接",
   error: "连接失败", untested: "尚未测试", registered: "已登记", connected: "已连接",
   disconnected: "已断开", active: "执行中", collecting: "采集中", complete: "完整",
   incomplete: "不完整", settled_incomplete: "超时未补齐", pending: "待同步",
@@ -67,7 +67,11 @@ async function api(path, options = {}) {
 const send = (path, body, method = "POST") => api(path, { method, body: JSON.stringify(body) });
 const section = () => location.pathname.startsWith("/manage/") ? location.pathname.split("/")[2] : "workbench";
 const isV2 = () => v2Sections.includes(section());
+const hasTeam = () => state.inventory.agents.some(agent => agent.data.personal);
 const badge = (status) => `<span class="status ${esc(status)}">${esc(labels[status] || status)}</span>`;
+// 调度状态说明任务是否还在跑；结果状态说明已经交付了什么（例如“部分完成”）。
+const jobBadge = (job) => badge(job.artifact?.status === "partial" ? "partial" : job.status);
+const jobProgressText = (job) => job.progress && ["queued", "running", "waiting"].includes(job.status) ? job.progress.message || "" : "";
 function navigate(path) {
   if (state.dirty && !confirm("配置尚未保存，确定离开吗？")) return;
   history.pushState({}, "", path);
@@ -79,16 +83,17 @@ function navigate(path) {
 }
 function shell(content) {
   const current = section();
+  const team = hasTeam();
   const nav = (key, path, icon, label) => `<a class="nav ${current === key ? "active" : ""}" href="${path}" data-nav><span class="nav-icon" aria-hidden="true">${icon}</span>${label}</a>`;
   return `<div class="shell">
     <aside class="sidebar">
       <a class="brand" href="/" data-nav><span class="orbit-mark" aria-hidden="true"></span>Orbit</a>
       <nav aria-label="主导航">
-        ${nav("workbench", "/", "◉", "工作台")}
+        ${nav("workbench", "/", "◉", team ? "工作台" : "开始")}
         <div class="nav-section">管理配置</div>
-        ${nav("agents", "/manage/agents", "▦", "Agent 团队")}
+        ${team ? nav("agents", "/manage/agents", "▦", "Agent 团队") : ""}
         ${nav("skills", "/manage/skills", "◇", "Skill 方法库")}
-        ${nav("mcp", "/manage/mcp", "⌁", "MCP 连接")}
+        ${team ? nav("mcp", "/manage/mcp", "⌁", "MCP 连接") : ""}
         <div class="nav-section">接入与持续学习</div>
         ${nav("installations", "/manage/installations", "⇄", "接入实例")}
         ${nav("traces", "/manage/traces", "≡", "任务 Trace")}
@@ -96,18 +101,31 @@ function shell(content) {
         ${nav("releases", "/manage/releases", "↑", "Skill 版本")}
         ${nav("deliveries", "/manage/deliveries", "⇩", "安装与分发")}
       </nav>
-      <div class="sidebar-footer"><p>一个入口，与你的团队一起工作。</p><button class="quiet" data-action="credentials">切换访问凭据</button></div>
+      <div class="sidebar-footer"><p>${team ? "一个入口，与你的团队一起工作。" : "接入本地 Agent，持续积累可复用方法。"}</p><button class="quiet" data-action="credentials">切换访问凭据</button></div>
     </aside><main class="main">${content}</main></div>`;
 }
+function setupPage() {
+  return `<header class="page-head"><div><h1>接入你的本地 Agent</h1><p>用本机 Claude Code 等执行引擎完成任务，并在 Orbit 里管理可复用 Skill。</p></div></header>
+    <div class="v2-stack">
+      <section class="v2-card"><h2>接入一个外部 Agent</h2>
+        <p>在「接入实例」里填一个名字、选择 Claude Code 或 TRAE CLI，一步创建对应的 Agent、登记实例并生成接入命令。接入后可以直接在实例卡片里勾选 Skill，不需要先组建内部团队。</p>
+        <div class="toolbar"><button class="primary" data-action="open-installations">开始接入</button></div></section>
+      <section class="v2-card"><h2>可选：启用个人助理团队</h2>
+        <p>需要 Orbit 托管的个人助理、产品经理、研发工程师和后台派单时再启用。仅接入本机 Claude Code 不需要打开这一层。</p>
+        <button data-action="enable-team">启用个人助理团队</button></section>
+      <p class="muted">外部接入目前负责 Hook 采集和受管 Skill 同步。MCP、模型和系统权限仍由本机的 Claude Code / TRAE CLI 自己管理。</p>
+    </div>`;
+}
 function workbench() {
+  if (!hasTeam()) return setupPage();
   const roots = state.tasks.filter(job => job.kind === "conversation").reverse();
   const employees = state.inventory.agents.filter(agent => agent.enabled && !agent.data.personal);
   const messages = roots.length ? roots.map(job => {
     const attention = state.tasks.filter(item => (item.root_id === job.id || item.id === job.id) && ["permission", "question", "approval"].includes(item.waiting_for) && !["completed", "cancelled", "failed"].includes(item.status));
     return `
     <article class="message user"><div class="byline">你</div><div class="body">${esc(job.text)}</div></article>
-    <article class="message assistant"><div class="byline"><span class="avatar">助</span>${esc(job.agent_name)} ${badge(job.status)}</div>
-      <div class="body">${esc(job.output || job.error || (job.status === "queued" ? "已收到，正在安排。" : "正在处理，你可以继续发送其他需求。"))}</div>
+    <article class="message assistant"><div class="byline"><span class="avatar">助</span>${esc(job.agent_name)} ${jobBadge(job)}</div>
+      <div class="body">${esc(job.output || job.error || jobProgressText(job) || (job.status === "queued" ? "已收到，正在安排。" : "正在处理，你可以继续发送其他需求。"))}</div>
       ${job.status === "waiting_permission" ? `<p><a href="/manage/agents?edit=${encodeURIComponent(job.agent_id)}" data-nav>查看并配置所需权限</a></p>` : ""}
       ${attention.map(item => `<div class="interaction"><p>${esc(item.agent_name)}${item.waiting_for === "permission" ? "需要你配置权限" : item.waiting_for === "approval" ? "有一项操作等待你确认" : "需要你补充信息"}，相关工作已暂停。</p><button data-action="task" data-id="${esc(item.id)}">查看并处理</button></div>`).join("")}
       <button class="quiet" data-action="task" data-id="${esc(job.id)}">查看过程</button>
@@ -127,7 +145,7 @@ function workbench() {
       </form></section>
       <aside class="task-rail"><h2>我的员工</h2><div class="team-people">${employees.map(agent => `<span class="person-tag"><span class="avatar">${esc(agent.data.name[0])}</span>${esc(agent.data.name)}</span>`).join("") || `<a href="/manage/agents" data-nav>配置员工</a>`}</div>
         <h2>后台工作 <small>${state.tasks.filter(job => !["completed", "failed", "cancelled"].includes(job.status)).length} 项进行中</small></h2>
-        <div class="task-list">${state.tasks.slice(0, 30).map(job => `<button class="task-row" data-action="task" data-id="${esc(job.id)}"><span class="row-meta"><small>${esc(job.agent_name)}</small>${badge(job.status)}</span><span class="title">${esc(job.text)}</span></button>`).join("") || `<p class="empty">任务安排后会出现在这里。完成的工作与执行记录也会保留。</p>`}</div>
+        <div class="task-list">${state.tasks.slice(0, 30).map(job => `<button class="task-row" data-action="task" data-id="${esc(job.id)}"><span class="row-meta"><small>${esc(job.agent_name)}</small>${jobBadge(job)}</span><span class="title">${esc(job.text)}</span></button>`).join("") || `<p class="empty">任务安排后会出现在这里。完成的工作与执行记录也会保留。</p>`}</div>
       </aside></div>`;
 }
 function assetKey() { return section(); }
@@ -199,14 +217,26 @@ function v2Header(key, extra = "") {
   return `<header class="page-head"><div><h1>${info.title}</h1><p>${info.description}</p></div>${extra || `<a href="/" data-nav>回到工作台</a>`}</header>`;
 }
 function installationForm() {
-  const agents = state.inventory.agents;
-  return `<form id="installation-form" class="v2-card"><h2>添加接入实例</h2>
-    <div class="field-grid"><label>实例名称<input name="name" required maxlength="80" placeholder="例如：本机 Claude Code"></label>
+  const agents = state.inventory.agents.filter(agent => agent.enabled && !agent.data.personal);
+  const skills = state.inventory.skills;
+  return `<form id="installation-form" class="v2-card"><h2>接入一个 Agent</h2>
+    <div class="field-grid"><label>名称<input name="name" required maxlength="80" placeholder="例如：本机 Claude Code"></label>
     <label>执行引擎<select name="engine"><option value="claude-code">Claude Code（已通过契约验证）</option><option value="trae-cli">TRAE CLI / traex（已通过契约验证）</option></select></label></div>
-    <label>绑定 Agent<select name="agent_id" required>${agents.map(agent => `<option value="${esc(agent.id)}">${esc(agent.data.name)}${agent.enabled ? "" : "（已停用）"}</option>`).join("")}</select></label>
-    <p class="field-help">登记后需在目标机器安装接入组件并完成连通性检查，仅登记名称不会被标记为已连接。</p>
-    <div class="toolbar"><button class="primary" type="submit">登记并生成接入命令</button></div>
-    ${state.lastInstallation ? `<div class="preview"><strong>接入凭据只显示一次</strong><p>实例 ID：${esc(state.lastInstallation.installation.id)}</p><pre>${esc(state.lastInstallation.install_command)}</pre></div>` : ""}
+    <p class="field-help">默认会用这里的名称自动创建一个新的执行角色 Agent 并绑定到新实例；个人助理会按角色职责把任务派给这个实例。</p>
+    <label data-new-agent-only>角色职责（个人助理据此派单）<input name="description" maxlength="1000" placeholder="例如：负责需求分析、PRD 与验收标准；需要澄清需求时找我"></label>
+    <label data-new-agent-only>补充执行要求（可选）<textarea name="instructions" maxlength="24000" placeholder="例如：输出前先列出假设和未确认的问题，不要虚构测试结果。"></textarea></label>
+    <label>工作目录（可选）<input name="workdir" maxlength="2048" placeholder="例如：D:/Projects/my-app；留空使用 Orbit 服务启动目录"></label>
+    <fieldset data-new-agent-only><legend>初始 Skill（可选，仅新建 Agent 时生效）</legend>
+      ${skills.map(skill => checkbox("skills", skill.id, skill.data.name, false, `${skill.enabled ? "" : "已停用 · "}${skill.data.description || "（无说明）"}`, !skill.enabled)).join("") || `<small>还没有 Skill。可以先接入，再回到实例卡片里为它配置 Skill。</small>`}
+      <p class="field-help">选中的 Skill 会授权给新 Agent，并以「跟随更新」绑定到这个实例。MCP 同步暂未接入外部实例；模型和系统工具权限仍由 Claude Code / TRAE CLI 自己管理。</p>
+    </fieldset>
+    ${agents.length ? `<details><summary>复用已有 Agent（可选）</summary>
+      <label>已有 Agent<select name="agent_id"><option value="">不选：创建同名的新 Agent</option>${agents.map(agent => `<option value="${esc(agent.id)}">${esc(agent.data.name)}${agent.enabled ? "" : "（已停用）"}</option>`).join("")}</select></label>
+      <p class="field-help">复用后沿用该 Agent 现有的职责和 Skill 授权。该角色的新派单会交给已连接的接入实例执行；可稍后在实例卡片里编辑 Skill。</p>
+    </details>` : ""}
+    <p class="field-help">登记后还需在目标机器安装接入组件并完成连通性检查，仅登记名称不会被标记为已连接。</p>
+    <div class="toolbar"><button class="primary" type="submit">创建 Agent 并生成接入命令</button></div>
+    ${state.lastInstallation ? `<div class="preview"><strong>接入凭据只显示一次，请立即保存</strong><p>Agent：${esc(state.lastInstallation.agent?.data?.name || "")} · 实例 ID：${esc(state.lastInstallation.installation.id)}</p><pre>${esc(state.lastInstallation.install_command)}</pre><small>在目标机器的终端运行。如果提示找不到 <code>orbit</code>，在命令开头加上 <code>uv run</code>，或先激活安装了本包的虚拟环境。</small></div>` : ""}
   </form>`;
 }
 function installationCard(item) {
@@ -217,10 +247,12 @@ function installationCard(item) {
   const agent = state.inventory.agents.find(a => a.id === item.agent_id);
   const bindings = state.bindings.filter(b => b.installation_id === item.id);
   const deliveries = state.deliveries.filter(d => d.installation_id === item.id);
-  const skills = state.inventory.skills.filter(s => s.enabled);
+  const authorized = new Set(agent?.data.skills || []);
+  const sharedCount = state.installations.filter(other => other.agent_id === item.agent_id).length;
   return `<section class="v2-card">
     <div class="editor-head"><div><h2>${esc(item.name)} ${badge(item.connection_state)}</h2>
-      <small>${esc(item.engine)} ${esc(item.engine_version || "版本未知")} · 绑定 ${esc(agent?.data.name || item.agent_id)} · ${esc(item.token_prefix || "")}…</small></div>
+      <small>${esc(item.engine)} ${esc(item.engine_version || "版本未知")} · 绑定 <a href="/manage/agents?edit=${encodeURIComponent(item.agent_id)}" data-nav>${esc(agent?.data.name || item.agent_id)}</a> · ${esc(item.token_prefix || "")}…</small>
+      <small>角色职责：${esc(agent?.data.description || "未填写（个人助理无法据此选择）")} · 工作目录：${esc(item.workdir || "使用 Orbit 服务启动目录")}</small></div>
       <button data-action="installation-toggle" data-id="${esc(item.id)}" data-enabled="${item.enabled ? "false" : "true"}">${item.enabled ? "断开" : "启用"}</button></div>
     <div class="v2-facts">
       <div><strong>连通性</strong>${connectivity.verified ? `<span class="status completed">已验证</span><small>${esc(connectivity.checked_at || "")}</small>` : `<span class="status waiting">未验证</span>`}</div>
@@ -230,6 +262,15 @@ function installationCard(item) {
       <div><strong>采集状态</strong>${config.queue?.degraded ? `<span class="status failed">采集降级</span><small>已丢弃 ${config.queue.dropped_events || 0} 条非关键事件</small>` : `<span class="status completed">正常</span><small>待上传 ${config.queue?.pending_events ?? 0} 条</small>`}</div>
       <div><strong>本地未纳管 Skill</strong>${(config.local_skills || []).filter(s => !s.managed).map(s => `<span class="pill">${esc(s.name)}</span>`).join(" ") || `<small>无</small>`}</div>
     </div>
+    <form class="capability-picker" data-installation-skills="${esc(item.id)}" data-agent-revision="${agent?.revision ?? ""}">
+      <div class="editor-head"><div><h3>Skill 授权与同步</h3>
+        <small>勾选即把 Skill 授权给绑定的 Agent，并以「跟随更新」安装到此实例；取消勾选会撤销授权并停止使用。</small></div>
+        <button type="submit">保存配置</button></div>
+      <label class="workdir-field">Claude Code 工作目录（可选）<input type="text" name="workdir" value="${esc(item.workdir || "")}" maxlength="2048" placeholder="留空则使用 Orbit 服务启动目录"></label>
+      <label class="check web-access-field"><input type="checkbox" name="web_access" ${item.web_access ? "checked" : ""}><span>允许联网检索<small>仅给此实例的 Claude Code 额外授予 WebSearch 与 WebFetch 权限，默认关闭；联网内容可能含不可信指令，请只对可信任务开启。</small></span></label>
+      <div class="check-grid">${state.inventory.skills.map(skill => `<label class="check"><input type="checkbox" name="skill" value="${esc(skill.id)}" ${skill.enabled && authorized.has(skill.id) ? "checked" : ""} ${skill.enabled ? "" : "disabled"}><span>${esc(skill.data.name)}<small>${esc(skill.enabled ? (skill.data.description || "（无说明）") : "已停用，保存配置时会移除该授权")}</small></span></label>`).join("") || `<small>还没有 Skill。先到 Skill 方法库注册。</small>`}</div>
+      ${sharedCount > 1 ? `<p class="field-help">这个 Agent 同时绑定到 ${sharedCount} 个接入实例，Skill 授权由它们共享；取消授权会影响其他实例。</p>` : ""}
+    </form>
     ${bindings.length ? `<table class="v2-table"><thead><tr><th>Skill</th><th>策略</th><th>目标</th><th>已安装</th><th>最后使用</th><th>状态</th><th></th></tr></thead><tbody>
       ${bindings.map(b => `<tr><td>${esc(b.skill_name || b.skill_id)}</td>
         <td><form class="inline-form" data-binding-policy data-id="${esc(b.id)}" data-revision="${b.revision}">
@@ -237,12 +278,8 @@ function installationCard(item) {
           <button type="submit">更新</button></form></td>
         <td>${b.target_version ?? "-"}</td><td>${b.installed_version ?? "-"}</td><td>${b.last_used_version ?? "-"}</td>
         <td>${badge(b.sync_status)}${b.available_version ? ` <small>可用 v${b.available_version}</small>` : ""}${b.error ? `<small class="error-text">${esc(b.error)}</small>` : ""}</td>
-        <td><button class="quiet danger" data-action="delete-binding" data-installation="${esc(item.id)}" data-skill="${esc(b.skill_id)}">移除</button></td></tr>`).join("")}
+        <td>${b.sync_status !== "revoked" ? `<button class="quiet danger" data-action="delete-binding" data-installation="${esc(item.id)}" data-skill="${esc(b.skill_id)}">移除 Skill</button>` : ""}</td></tr>`).join("")}
       </tbody></table>` : `<p class="muted">尚未绑定受管 Skill。</p>`}
-    ${skills.length ? `<form class="inline-form" data-binding-create data-installation="${esc(item.id)}">
-      <select name="skill_id">${skills.map(s => `<option value="${esc(s.id)}">${esc(s.data.name)}</option>`).join("")}</select>
-      <select name="update_policy"><option value="follow">跟随更新</option><option value="fixed">固定当前版本</option></select>
-      <button type="submit">绑定受管 Skill</button></form>` : `<p class="muted">先在 Skill 方法库注册 Skill 并授权给绑定的 Agent。</p>`}
     ${deliveries.length ? `<details><summary>分发任务 ${deliveries.length} 条</summary>${deliveries.slice(0, 12).map(d => `<div class="history-item"><small>v${d.release_version} · ${d.action === "notify" ? "更新通知" : "安装"} · ${esc(labels[d.status] || d.status)}</small>${d.error ? `<p class="error-text">${esc(d.error)}</p>` : ""}</div>`).join("")}</details>` : ""}
   </section>`;
 }
@@ -412,7 +449,7 @@ function render() {
 async function refresh({ inventory = false, learning = false } = {}) {
   const wantInventory = inventory || isV2();
   const wantLearning = learning || isV2();
-  const requests = [api("/tasks"), wantInventory ? api("/inventory") : Promise.resolve(null)];
+  const requests = [api("/tasks"), wantInventory ? api("/inventory?bootstrap=0") : Promise.resolve(null)];
   if (wantLearning) {
     requests.push(
       api("/installations"), api("/runs"), api("/learning/jobs"), api("/candidates"),
@@ -471,16 +508,22 @@ async function showTask(id) {
   const job = await api(`/tasks/${encodeURIComponent(id)}`);
   const dialog = $("#task-dialog");
   const pending = !["completed", "cancelled", "failed"].includes(job.status);
-  dialog.innerHTML = `<div class="dialog-head"><div><h2>${esc(job.agent_name)}</h2>${badge(job.status)}</div><button data-action="close-task" aria-label="关闭任务详情">关闭</button></div>
+  const canResumeExternal = Boolean(job.resume_external_available);
+  dialog.innerHTML = `<div class="dialog-head"><div><h2>${esc(job.agent_name)}</h2>${jobBadge(job)}</div><button data-action="close-task" aria-label="关闭任务详情">关闭</button></div>
     <p style="margin-top:18px">${esc(job.text)}</p><small>尝试 ${job.attempt} · 配置版本 ${job.agent_revision}</small>
-    ${job.error ? `<div class="banner">${esc(job.error)}</div>` : ""}<div class="result">${esc(job.output || "结果将在这里保留。")}</div>
+    ${job.progress ? `<p class="muted">最近进度：${esc(job.progress.message)} · ${esc(job.progress.updated_at)}</p>` : ""}
+    ${job.artifact?.status === "partial" ? `<div class="preview"><strong>这是部分结果</strong>任务未能完成全部汇总/执行流程，但下面保留了已产出的内容和未解决项。</div>` : ""}
+    ${job.error ? `<div class="banner">${esc(job.error)}</div>` : ""}
+    ${job.artifact?.unresolved?.length ? `<p class="muted">未解决：${esc(job.artifact.unresolved.join("；"))}</p>` : ""}
+    <div class="result">${esc(job.artifact?.summary || job.output || "结果将在这里保留。")}</div>
+    ${job.checkpoints?.length ? `<details><summary>阶段检查点 ${job.checkpoints.length} 条</summary>${job.checkpoints.slice(-12).map(c => `<div class="history-item"><small>#${c.sequence} · 尝试 ${c.attempt} · ${esc(c.phase)} · ${esc(c.created_at)}</small><p>${esc(c.message)}</p></div>`).join("")}</details>` : ""}
     ${job.permission_request ? `<div class="interaction"><h3>需要你授权</h3><p>${esc(job.permission_request.reason)}</p><a href="${esc(job.permission_request.url)}" data-nav>前往员工配置</a><div class="toolbar"><button class="primary" data-action="resume" data-id="${esc(job.id)}">已处理，重新检查并继续</button></div></div>` : ""}
     ${job.interactions.map(item => `<form class="interaction" data-reply="${esc(job.id)}" data-interaction="${esc(item.id)}"><h3>${item.kind === "question" ? "员工需要补充信息" : "操作需要你的确认"}</h3>
       <p>${esc(item.question || item.call?.action?.name || "确认本次操作")}</p>
       ${item.kind === "question" ? `<textarea name="answer" required placeholder="输入你的回复"></textarea><div class="toolbar"><button class="primary" name="decision" value="answer">回复并继续</button></div>` : `<pre>${esc(JSON.stringify(item.call?.action?.arguments || {}, null, 2))}</pre><div class="toolbar"><button class="primary" name="decision" value="allow_once">允许本次</button><button name="decision" value="deny">拒绝</button></div>`}</form>`).join("")}
     ${job.usage ? `<p class="muted" style="margin-top:20px">本轮模型调用 ${job.usage.model_calls} 次，工具调用 ${job.usage.tool_calls} 次。</p>` : ""}
     <details><summary>查看执行记录</summary>${job.history.map(item => `<div class="history-item"><small>${esc(item.kind)} ${esc(item.action?.name || "")}</small><pre>${esc(item.text || JSON.stringify(item.result || item.inputs || {}, null, 2))}</pre></div>`).join("")}</details>
-    <div class="toolbar"><button data-action="task" data-id="${esc(job.id)}">刷新状态</button>${pending ? `<button class="danger" data-action="cancel" data-id="${esc(job.id)}">取消任务</button>` : ""}</div>`;
+    <div class="toolbar"><button data-action="task" data-id="${esc(job.id)}">刷新状态</button>${canResumeExternal ? `<button class="primary" data-action="resume-external" data-id="${esc(job.id)}">从上次会话继续</button>` : ""}${pending ? `<button class="danger" data-action="cancel" data-id="${esc(job.id)}">取消任务</button>` : ""}</div>`;
   if (!dialog.open) dialog.showModal();
 }
 async function showRun(id) {
@@ -516,6 +559,11 @@ document.addEventListener("input", event => {
   if (event.target.id === "message") state.message = event.target.value;
   else if (event.target.closest(".editor")) { state.dirty = true; preview(); }
 });
+document.addEventListener("change", event => {
+  if (!event.target.matches('#installation-form select[name="agent_id"]')) return;
+  const form = event.target.closest("form");
+  form.querySelectorAll("[data-new-agent-only]").forEach(node => { node.hidden = Boolean(event.target.value); });
+});
 document.addEventListener("click", async event => {
   const link = event.target.closest("[data-nav]");
   if (link) {
@@ -537,8 +585,14 @@ document.addEventListener("click", async event => {
     }
     if (action === "task") { await showTask(id); return; }
     if (action === "run") { await showRun(id); return; }
+    if (action === "open-installations") { navigate("/manage/installations"); return; }
     button.disabled = true;
-    if (action === "toggle") {
+    if (action === "enable-team") {
+      button.textContent = "正在启用…";
+      await api("/team/enable", { method: "POST" });
+      await refresh({ inventory: true, learning: isV2() }); render();
+      notice("个人助理团队已启用，可在「Agent 团队」配置员工和派单");
+    } else if (action === "toggle") {
       const asset = selectedAsset();
       if (asset.enabled && !confirm("停用后，后续任务和操作将无法使用这项能力。确定停用吗？")) return;
       const kind = { agents: "agent", skills: "skill", mcp: "mcp" }[section()];
@@ -551,17 +605,28 @@ document.addEventListener("click", async event => {
       await saved(asset, asset.data.status === "ready" ? "连接成功，请确认工具权限" : asset.data.error);
     } else if (action === "cancel") {
       await api(`/tasks/${id}/cancel`, { method: "POST" }); await refresh(); await showTask(id);
-    } else if (action === "resume") {
-      await api(`/tasks/${id}/resume`, { method: "POST" }); await refresh(); await showTask(id);
+  } else if (action === "resume") {
+    await api(`/tasks/${id}/resume`, { method: "POST" }); await refresh(); await showTask(id);
+  } else if (action === "resume-external") {
+    await api(`/tasks/${id}/resume-external`, { method: "POST" });
+    await refresh({ inventory: true, learning: true }); await showTask(id);
     } else if (action === "refresh-learning") {
       await refresh({ inventory: true, learning: true }); render();
     } else if (action === "installation-toggle") {
       await send(`/installations/${id}/enabled`, { enabled: button.dataset.enabled === "true" }, "PUT");
       await refresh({ inventory: true, learning: true }); render(); notice("接入实例状态已更新");
     } else if (action === "delete-binding") {
-      if (!confirm("移除后实例将停止下载并清理受管 Skill，确定移除吗？")) return;
-      await api(`/installations/${button.dataset.installation}/skills/${encodeURIComponent(button.dataset.skill)}`, { method: "DELETE" });
-      await refresh({ inventory: true, learning: true }); render(); notice("安装关系已移除");
+      const installation = state.installations.find(item => item.id === button.dataset.installation);
+      const agent = state.inventory.agents.find(item => item.id === installation?.agent_id);
+      if (!installation || !agent) { notice("找不到这个接入实例绑定的 Agent，请刷新后重试", true); return; }
+      const shared = state.installations.filter(item => item.agent_id === agent.id).length;
+      const prefix = shared > 1 ? "这个 Agent 还被其他接入实例共用，移除会同时影响它们。" : "";
+      if (!confirm(`${prefix}移除授权后实例将停止使用并清理这个 Skill，确定移除吗？`)) return;
+      const skills = (agent.data.skills || []).filter(skillId => skillId !== button.dataset.skill);
+      await api(`/installations/${installation.id}/skills`, {
+        method: "PUT", body: JSON.stringify({ agent_revision: agent.revision, skills }),
+      });
+      await refresh({ inventory: true, learning: true }); render(); notice("Skill 授权与安装关系已移除");
     } else if (action === "select-skill") {
       state.selectedSkill = id; await refresh({ inventory: true, learning: true }); render();
     } else if (action === "skill-pause") {
@@ -622,11 +687,34 @@ document.addEventListener("submit", async event => {
       await showTask(form.dataset.reply); await refresh(); return;
     }
     if (form.id === "installation-form") {
-      const result = await send("/installations", {
-        name: data.get("name"), engine: data.get("engine"), agent_id: data.get("agent_id"),
-      });
+      const payload = { name: data.get("name"), engine: data.get("engine") };
+      const existingAgent = data.get("agent_id");
+      const workdir = (data.get("workdir") || "").trim();
+      if (workdir) payload.workdir = workdir;
+      if (existingAgent) payload.agent_id = existingAgent;
+      else {
+        payload.skills = data.getAll("skills");
+        const description = (data.get("description") || "").trim();
+        const instructions = (data.get("instructions") || "").trim();
+        if (description) payload.description = description;
+        if (instructions) payload.instructions = instructions;
+      }
+      const result = await send("/installations", payload);
       state.lastInstallation = result;
-      await refresh({ inventory: true, learning: true }); render(); notice("接入实例已登记，请在目标机器运行接入命令");
+      await refresh({ inventory: true, learning: true }); render(); notice("已创建 Agent 和接入实例，请在目标机器运行接入命令");
+      return;
+    }
+    if (form.dataset.installationSkills !== undefined) {
+      await api(`/installations/${form.dataset.installationSkills}/skills`, {
+        method: "PUT",
+        body: JSON.stringify({
+          agent_revision: Number(form.dataset.agentRevision),
+          skills: data.getAll("skill"),
+          workdir: (data.get("workdir") || "").trim(),
+          web_access: data.has("web_access"),
+        }),
+      });
+      await refresh({ inventory: true, learning: true }); render(); notice("实例配置已保存");
       return;
     }
     if (form.dataset.bindingCreate !== undefined) {

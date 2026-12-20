@@ -17,6 +17,7 @@ from typing import Any
 
 import aiosqlite
 
+from orbit.application.external_executor import resolve_workdir
 from orbit.application.learning_engine import (
     HeuristicLearningEngine,
     LearningEngine,
@@ -182,20 +183,30 @@ class LearningService:
     async def create_installation(
         self, owner: str, value: InstallationRegistration
     ) -> tuple[AgentInstallation, str]:
+        agent_id = value.agent_id
+        if agent_id is None:
+            raise TeamError("AGENT_REQUIRED", "接入实例必须绑定一个 Agent", 422)
         engine = normalize_engine(value.engine)
         if engine not in SUPPORTED_ENGINES:
             raise TeamError(
                 "ENGINE_UNSUPPORTED", f"执行引擎 {value.engine} 尚未通过兼容性验收", 422
             )
-        agent = await self.team_store.asset(owner, "agent", value.agent_id)
+        agent = await self.team_store.asset(owner, "agent", agent_id)
         if not agent.enabled:
             raise TeamError("AGENT_DISABLED", "绑定的 Agent 已停用", 403)
+        workdir: str | None = None
+        if value.workdir:
+            try:
+                workdir = await asyncio.to_thread(resolve_workdir, value.workdir)
+            except ValueError as exc:
+                raise TeamError("WORKDIR_INVALID", str(exc), 422) from exc
         token = secrets.token_urlsafe(32)
         installation = AgentInstallation(
             owner=owner,
             name=value.name,
             engine=engine,
-            agent_id=value.agent_id,
+            agent_id=agent_id,
+            workdir=workdir,
         )
         stored = await self.store.create_installation(installation, _token_hash(token), token[:8])
         return stored, token

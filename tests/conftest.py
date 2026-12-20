@@ -47,7 +47,7 @@ def make_context():
 
 @pytest.fixture
 def settings(tmp_path: Path):
-    config = Settings.load(Path(__file__).parents[1] / "config/orbit.yaml")
+    config = Settings.load(Path(__file__).parents[1] / "config/orbit.yaml", env_file=None)
     config.runtime.database = str(tmp_path / "orbit.sqlite3")
     config.runtime.poll_interval_seconds = 0.01
     config.runtime.shutdown_grace_seconds = 0.1

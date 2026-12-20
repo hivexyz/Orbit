@@ -8,6 +8,7 @@ import aiosqlite
 
 from orbit.domain.harness import TERMINAL_TURNS, AgentDefinition, SessionRecord, digest, identifier
 from orbit.domain.models import Principal, utc_now
+from orbit.domain.orchestration import ExecutionCheckpoint, ExecutionProgress, TaskBudgetState
 from orbit.domain.team import (
     JOB_TERMINAL,
     AssetKind,
@@ -369,6 +370,12 @@ class TeamStore:
                     session = await sessions._get(db, parent.session_id, parent.owner)
                     if session.turn and session.turn.status not in TERMINAL_TURNS:
                         return None
+                    artifact = child.artifact
+                    artifact_meta = (
+                        artifact.model_dump(mode="json", exclude={"summary"})
+                        if artifact is not None
+                        else None
+                    )
                     turn = await sessions._accept_turn(
                         db,
                         session,
@@ -379,9 +386,41 @@ class TeamStore:
                             "status": child.status,
                             "output": child.output,
                             "error": child.error,
+                            "artifact": artifact_meta,
                         },
                     )
                     parent.status, parent.turn_id = "running", turn.id
+                    # 子任务等待不应吃掉父任务的推理时间。每次结果送达都视为新阶段，
+                    # 重新开始这一阶段的墙钟预算和失败预算窗口。
+                    parent.budget_started_at = utc_now()
+                    now = utc_now()
+                    # 员工结果代表真实进展：为新一轮汇总开启新的失败预算窗口。
+                    parent.budget_state = TaskBudgetState(failure_window_started_at=now)
+                    child_name = (
+                        child.snapshot.get("agent", {}).get("data", {}).get("name", child.agent_id)
+                    )
+                    last_sequence = parent.checkpoints[-1].sequence if parent.checkpoints else 0
+                    sequence = max(
+                        last_sequence + 1,
+                        (parent.progress.event_count if parent.progress else 0) + 1,
+                    )
+                    message = f"已收到「{child_name}」的结果，正在继续汇总"
+                    parent.progress = ExecutionProgress(
+                        phase="aggregating",
+                        message=message,
+                        event_count=sequence,
+                        updated_at=now,
+                    )
+                    parent.checkpoints = [
+                        *parent.checkpoints[-31:],
+                        ExecutionCheckpoint(
+                            sequence=sequence,
+                            attempt=parent.attempt,
+                            phase="aggregating",
+                            message=message,
+                            created_at=now,
+                        ),
+                    ]
                     parent.revision += 1
                     parent.updated_at = utc_now()
                     await db.execute(

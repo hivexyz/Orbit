@@ -4,14 +4,15 @@ Orbit 0.3 提供纯 Python 的 Agent Harness，参考 OpenWorker 的持久化会
 
 ## 从 SDK 使用
 
-配置模型凭据后，可运行仓库中的真实指标 Skill：
+在项目根目录的 `.env`（可从 `.env.example` 复制）或进程环境中配置
+`ORBIT_MODEL_BASE_URL`、`ORBIT_MODEL_NAME` 和 `ORBIT_MODEL_API_KEY` 后，可运行仓库中的真实指标 Skill：
 
 ```bash
 export ORBIT_MODEL_API_KEY="你的模型凭据"
 uv run python examples/harness_agent.py --config config/agent-skills.yaml
 ```
 
-模型服务地址和模型名在配置的 `planner` 中指定；会话使用原生 OpenAI Chat Completions 工具调用和 SSE。SDK 示例会运行标准 `metric-brief/SKILL.md`，通过注册的 CLI 读取 CSV、汇总结果。默认规则模式不启动模型会话，固定 Workflow 继续通过任务入口运行。
+`config/agent-skills.yaml` 的模型地址和模型名由上述环境变量补全；其他配置中显式写出的 `base_url` 和 `model` 以 YAML 为准。会话使用原生 OpenAI Chat Completions 工具调用和 SSE。SDK 示例会运行标准 `metric-brief/SKILL.md`，通过注册的 CLI 读取 CSV、汇总结果。默认规则模式不启动模型会话，固定 Workflow 继续通过任务入口运行。
 
 ```python
 from orbit.config import Settings

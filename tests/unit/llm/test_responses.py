@@ -25,7 +25,7 @@ def message(text):
 
 def test_responses_configuration_and_resource_review():
     assert PlannerConfig().api == "chat_completions"
-    settings = Settings.load("config/ferry.yaml")
+    settings = Settings.load("config/ferry.yaml", env_file=None)
     assert settings.planner.api == "responses"
     assert settings.planner.api_key_env is None
     assert settings.planner.base_url == "http://127.0.0.1:8790/v1"

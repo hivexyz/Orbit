@@ -2319,3 +2319,153 @@ def test_trae_cli_instance_trace_and_delivery_flow(v2_settings: Settings, tmp_pa
                 assert binding_state["last_used_version"] == 1
             finally:
                 component.close()
+
+
+def _register_skill_only(client: TestClient, tmp_path: Path, name: str) -> dict[str, Any]:
+    directory = tmp_path / name
+    directory.mkdir()
+    (directory / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: {name} 的方法\n---\n# 方法\n先读取输入，再执行任务。\n",
+        encoding="utf-8",
+    )
+    response = client.post("/v1/personal/skills", json={"path": str(directory)})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_installation_onboarding_creates_agent_and_initial_skills(
+    v2_settings: Settings, tmp_path: Path
+):
+    with TestClient(create_app(v2_settings)) as client:
+        before = client.get("/v1/personal/inventory?bootstrap=0").json()
+        assert before["agents"] == []
+        skill = _register_skill_only(client, tmp_path, "onboarding-skill")
+        created = client.post(
+            "/v1/personal/installations",
+            json={
+                "name": "本机 Claude Code",
+                "engine": "claude-code",
+                "skills": [skill["id"]],
+                "description": "负责本地数据分析任务",
+                "instructions": "使用数据 Skill 完成分析并报告结果",
+                "workdir": str(tmp_path),
+            },
+        )
+        assert created.status_code == 201, created.text
+        data = created.json()
+        agent = data["agent"]
+        assert agent["data"]["name"] == "本机 Claude Code"
+        assert agent["data"]["external"] is True
+        assert agent["data"]["personal"] is False
+        assert agent["data"]["skills"] == [skill["id"]]
+        assert agent["data"]["description"] == "负责本地数据分析任务"
+        assert agent["data"]["instructions"] == "使用数据 Skill 完成分析并报告结果"
+        assert data["installation"]["workdir"] == str(tmp_path)
+        assert data["installation"]["agent_id"] == agent["id"]
+        assert data["installation"]["web_access"] is False
+        assert data["token"] and "--installation-id" in data["install_command"]
+        assert data["install_command"].startswith("orbit install ")
+
+        inventory = client.get("/v1/personal/inventory?bootstrap=0").json()
+        assert [item["id"] for item in inventory["agents"]] == [agent["id"]]
+        assert not any(item["data"].get("personal") for item in inventory["agents"])
+        bindings = client.get("/v1/personal/bindings").json()["bindings"]
+        assert len(bindings) == 1
+        assert bindings[0]["skill_id"] == skill["id"]
+        assert bindings[0]["update_policy"] == "follow"
+        assert bindings[0]["sync_status"] == "pending"
+        releases = client.get(f"/v1/personal/skills/{skill['id']}/releases").json()
+        assert releases["state"]["current_release_id"]
+
+        disabled = client.post(
+            "/v1/personal/installations",
+            json={"name": "不支持的引擎", "engine": "codex"},
+        )
+        assert disabled.status_code == 422
+        assert disabled.json()["code"] == "ENGINE_UNSUPPORTED"
+        assert len(client.get("/v1/personal/inventory?bootstrap=0").json()["agents"]) == 1
+
+        enabled = client.post("/v1/personal/team/enable")
+        assert enabled.status_code == 200, enabled.text
+        agents = enabled.json()["agents"]
+        assert len([item for item in agents if item["data"].get("personal")]) == 1
+        assert agent["id"] in {item["id"] for item in agents}
+        assert {item["data"]["name"] for item in agents} >= {"产品经理", "研发工程师", "个人助手"}
+        personal = next(item for item in agents if item["data"].get("personal"))
+        assert agent["id"] in personal["data"]["delegates"]
+
+
+def test_installation_card_skill_update_authorizes_and_revokes(
+    v2_settings: Settings, tmp_path: Path
+):
+    with TestClient(create_app(v2_settings)) as client:
+        first = _register_skill_only(client, tmp_path, "first-skill")
+        second = _register_skill_only(client, tmp_path, "second-skill")
+        created = client.post(
+            "/v1/personal/installations",
+            json={"name": "本机 Agent", "engine": "claude-code", "skills": [first["id"]]},
+        )
+        assert created.status_code == 201, created.text
+        data = created.json()
+        installation_id = data["installation"]["id"]
+        agent = data["agent"]
+
+        added = client.put(
+            f"/v1/personal/installations/{installation_id}/skills",
+            json={"agent_revision": agent["revision"], "skills": [first["id"], second["id"]]},
+        )
+        assert added.status_code == 200, added.text
+        agent = added.json()["agent"]
+        assert agent["data"]["skills"] == [first["id"], second["id"]]
+        bindings = client.get("/v1/personal/bindings").json()["bindings"]
+        assert {item["skill_id"] for item in bindings if item["sync_status"] != "revoked"} == {
+            first["id"],
+            second["id"],
+        }
+
+        stale = client.put(
+            f"/v1/personal/installations/{installation_id}/skills",
+            json={"agent_revision": agent["revision"] - 1, "skills": [first["id"]]},
+        )
+        assert stale.status_code == 409
+        assert stale.json()["code"] == "STALE_CONFIG"
+
+        removed = client.put(
+            f"/v1/personal/installations/{installation_id}/skills",
+            json={"agent_revision": agent["revision"], "skills": [second["id"]]},
+        )
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["agent"]["data"]["skills"] == [second["id"]]
+        bindings = client.get("/v1/personal/bindings").json()["bindings"]
+        first_binding = next(item for item in bindings if item["skill_id"] == first["id"])
+        second_binding = next(item for item in bindings if item["skill_id"] == second["id"])
+        assert first_binding["sync_status"] == "revoked"
+        assert first_binding["authorized"] is False
+        assert second_binding["sync_status"] not in {"revoked", "cleaned"}
+        assert second_binding["authorized"] is True
+
+        workdir = tmp_path / "claude-work"
+        workdir.mkdir()
+        agent_revision = removed.json()["agent"]["revision"]
+        changed_dir = client.put(
+            f"/v1/personal/installations/{installation_id}/skills",
+            json={
+                "agent_revision": agent_revision,
+                "skills": [second["id"]],
+                "workdir": str(workdir),
+                "web_access": True,
+            },
+        )
+        assert changed_dir.status_code == 200, changed_dir.text
+        assert changed_dir.json()["installation"]["workdir"] == str(workdir)
+        assert changed_dir.json()["installation"]["web_access"] is True
+        invalid_dir = client.put(
+            f"/v1/personal/installations/{installation_id}/skills",
+            json={
+                "agent_revision": agent_revision + 1,
+                "skills": [second["id"]],
+                "workdir": str(tmp_path / "does-not-exist"),
+            },
+        )
+        assert invalid_dir.status_code == 422
+        assert invalid_dir.json()["code"] == "WORKDIR_INVALID"

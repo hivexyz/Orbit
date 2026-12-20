@@ -1,4 +1,4 @@
-# 文档型 Agent Skills 示例；先配置模型凭据和服务地址。
+# 文档型 Agent Skills 示例；模型地址、模型名和凭据从项目根目录 .env 读取。
 runtime:
   database: ../var/agent-skills.sqlite3
   concurrency: 4
@@ -27,8 +27,6 @@ planner:
     metric-brief:
     - 指标
     - metric
-  base_url: https://api.openai.com/v1
-  model: gpt-4o-mini
   api_key_env: ORBIT_MODEL_API_KEY
 skills:
   directories:

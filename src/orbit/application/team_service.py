@@ -4,14 +4,21 @@ import asyncio
 import copy
 import logging
 import os
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
+from orbit.application.external_executor import (
+    ClaudeCodeExecutor,
+    resolve_workdir,
+)
 from orbit.application.harness import Harness
 from orbit.application.learning_engine import LearningEngine
 from orbit.application.learning_service import LearningService
+from orbit.application.orchestration_policy import TaskFailurePolicy
 from orbit.application.team_assets import TeamAssets, mcp_tool_name
+from orbit.application.team_context import TeamContextBuilder
 from orbit.application.team_dispatch import EmployeeDispatcher, TeamDispatcher, TeamExtensions
 from orbit.config.models import SkillsConfig, ToolConfig
 from orbit.config.settings import Settings
@@ -23,7 +30,23 @@ from orbit.domain.harness import (
     TurnStatus,
     digest,
 )
+from orbit.domain.learning import (
+    SUPPORTED_ENGINES,
+    AgentInstallation,
+    BindingCreate,
+    InstallationRegistration,
+    InstallationSkillsUpdate,
+    normalize_engine,
+)
 from orbit.domain.models import Action, Principal
+from orbit.domain.orchestration import (
+    ExecutionCheckpoint,
+    ExecutionProgress,
+    ExecutionRequest,
+    ResultArtifact,
+    external_resume_eligibility,
+)
+from orbit.domain.ports import ExecutionBackend
 from orbit.domain.team import (
     JOB_TERMINAL,
     AssetRecord,
@@ -70,6 +93,7 @@ class TeamService:
         model: SessionModel,
         execution_slots: asyncio.Semaphore | None = None,
         learning_engine: LearningEngine | None = None,
+        external_executor: ExecutionBackend | None = None,
     ) -> None:
         self.settings = settings.model_copy(deep=True)
         self.settings.runtime.database += ".personal.sqlite3"
@@ -110,6 +134,24 @@ class TeamService:
         self._wake = asyncio.Event()
         self._closed = False
         self._submission_lock = asyncio.Lock()
+        default_backend: ExecutionBackend = (
+            external_executor
+            if external_executor is not None
+            else cast(ExecutionBackend, ClaudeCodeExecutor())
+        )
+        self.execution_backends: dict[str, ExecutionBackend] = {"claude-code": default_backend}
+        self._external_tasks: dict[str, asyncio.Task[None]] = {}
+        self.context_builder = TeamContextBuilder.from_memory(self.settings.runtime.memory)
+        self.failure_policy = TaskFailurePolicy()
+
+    @property
+    def external_executor(self) -> ExecutionBackend:
+        """兼容旧的单执行器访问方式；注册表才是调度时的真实路由。"""
+        return self.execution_backends["claude-code"]
+
+    @external_executor.setter
+    def external_executor(self, backend: ExecutionBackend) -> None:
+        self.execution_backends["claude-code"] = backend
 
     def _principal(self, owner: str) -> Principal:
         principal = self.auth.principal(owner)
@@ -126,6 +168,8 @@ class TeamService:
         for owner in {job.owner for job in pending}:
             await self.refresh(owner)
         for job in pending:
+            if job.executor == "external":
+                continue
             if job.snapshot:
                 try:
                     self.compile(job)
@@ -143,6 +187,12 @@ class TeamService:
         self._wake.set()
         if self._loop_task:
             await self._loop_task
+        external_tasks = list(self._external_tasks.values())
+        for task in external_tasks:
+            task.cancel()
+        if external_tasks:
+            await asyncio.gather(*external_tasks, return_exceptions=True)
+        self._external_tasks.clear()
         await self.harness.stop()
         await self.learning.stop()
         await self.ledger.close()
@@ -161,7 +211,9 @@ class TeamService:
 
     async def bootstrap(self, owner: str) -> None:
         async with self._submission_lock:
-            if await self.store.assets(owner, "agent"):
+            agents = await self.store.assets(owner, "agent")
+            # 仅接入外部 Agent 时不需要自动搭建内部团队；已有个人入口（即使已停用）则保留原样。
+            if any(asset.data.get("personal") for asset in agents):
                 return
             limits = self.settings.runtime.harness_budget
             pm = await self.assets.save_employee(
@@ -182,6 +234,19 @@ class TeamService:
                     limits=limits,
                 ),
             )
+            delegates = list(
+                dict.fromkeys(
+                    [
+                        pm.id,
+                        dev.id,
+                        *[
+                            asset.id
+                            for asset in agents
+                            if asset.enabled and not asset.data.get("personal")
+                        ],
+                    ]
+                )
+            )[:16]
             await self.assets.save_employee(
                 owner,
                 EmployeeConfig(
@@ -191,11 +256,126 @@ class TeamService:
                     instructions="你是用户的个人助手。简单请求自己完成，专业工作交给适合的员工。"
                     "员工在后台执行，收到回执后说明已安排；收到员工结果后核对并汇总。"
                     "需要前置结果的工作设置依赖；不能把接收回执描述成已经完成。",
-                    delegates=[pm.id, dev.id],
+                    delegates=delegates,
                     limits=limits,
                 ),
             )
             await self.refresh(owner)
+
+    async def provision_installation(
+        self, owner: str, value: InstallationRegistration
+    ) -> tuple[AgentInstallation, str, AssetRecord]:
+        """登记接入实例；未指定 agent_id 时在同一流程里创建并配置同名外部 Agent。"""
+        if value.agent_id is None:
+            engine = normalize_engine(value.engine)
+            if engine not in SUPPORTED_ENGINES:
+                raise TeamError(
+                    "ENGINE_UNSUPPORTED", f"执行引擎 {value.engine} 尚未通过兼容性验收", 422
+                )
+            created = await self.assets.save_employee(
+                owner,
+                EmployeeConfig(
+                    name=value.name,
+                    description=value.description or "由接入实例自动创建的本地 Agent",
+                    instructions=value.instructions
+                    or (
+                        "你是用户接入的外部执行 Agent。按用户目标完成任务，并使用已获授权的 Skill。"
+                    ),
+                    external=True,
+                    skills=list(value.skills),
+                ),
+            )
+            await self._allow_personal_delegation(owner, created.id)
+            await self.changed(owner)
+            record, token = await self.learning.create_installation(
+                owner, value.model_copy(update={"agent_id": created.id, "engine": engine})
+            )
+            await self._ensure_installation_bindings(owner, record.id, value.skills)
+            return record, token, created
+        for skill_id in value.skills:
+            skill = await self.store.asset(owner, "skill", skill_id)
+            if not skill.enabled:
+                raise TeamError("SKILL_DISABLED", "不能绑定已停用的 Skill")
+        record, token = await self.learning.create_installation(owner, value)
+        agent = await self.store.asset(owner, "agent", record.agent_id)
+        if value.skills:
+            agent = await self.set_installation_skills(
+                owner,
+                record.id,
+                InstallationSkillsUpdate(agent_revision=agent.revision, skills=value.skills),
+            )
+        await self._allow_personal_delegation(owner, record.agent_id)
+        await self.changed(owner)
+        return record, token, agent
+
+    async def _allow_personal_delegation(self, owner: str, agent_id: str) -> None:
+        """新接入的执行角色默认进入个人助理的可派单目录，仍可在 Agent 页手动取消。"""
+        personal = next(
+            (
+                asset
+                for asset in await self.store.assets(owner, "agent")
+                if asset.enabled and asset.data.get("personal")
+            ),
+            None,
+        )
+        if personal is None or agent_id in personal.data.get("delegates", []):
+            return
+        delegates = [*personal.data.get("delegates", []), agent_id]
+        if len(delegates) > 16:
+            return
+        config = EmployeeConfig.model_validate(personal.data).model_copy(
+            update={"delegates": delegates, "revision": personal.revision}
+        )
+        await self.assets.save_employee(owner, config, personal.id)
+
+    async def set_installation_skills(
+        self, owner: str, installation_id: str, value: InstallationSkillsUpdate
+    ) -> AssetRecord:
+        """在实例侧一次性维护绑定 Agent 的 Skill 授权和该实例的安装关系。"""
+        installation = await self.learning.store.installation(owner, installation_id)
+        agent = await self.store.asset(owner, "agent", installation.agent_id)
+        if agent.revision != value.agent_revision:
+            raise TeamError("STALE_CONFIG", "Agent 配置已变化，请刷新后重试", 409)
+        new_workdir = installation.workdir
+        if "workdir" in value.model_fields_set:
+            try:
+                new_workdir = await asyncio.to_thread(resolve_workdir, value.workdir)
+            except ValueError as exc:
+                raise TeamError("WORKDIR_INVALID", str(exc), 422) from exc
+        config = EmployeeConfig.model_validate(agent.data).model_copy(
+            update={"skills": list(value.skills), "revision": agent.revision}
+        )
+        updated = await self.assets.save_employee(owner, config, agent.id)
+        installation_updates: dict[str, Any] = {}
+        if new_workdir != installation.workdir:
+            installation_updates["workdir"] = new_workdir
+        if value.web_access is not None and value.web_access != installation.web_access:
+            installation_updates["web_access"] = value.web_access
+        if installation_updates:
+            installation = await self.learning.store.update_installation(
+                installation.model_copy(update=installation_updates),
+                expected_revision=installation.revision,
+            )
+        # 先保存授权并触发撤销/发布核对，再为新勾选的 Skill 建安装关系。
+        await self.changed(owner)
+        await self._ensure_installation_bindings(owner, installation_id, value.skills)
+        self._wake.set()
+        return updated
+
+    async def _ensure_installation_bindings(
+        self, owner: str, installation_id: str, skill_ids: list[str]
+    ) -> None:
+        bindings = await self.learning.store.bindings(owner, installation_id=installation_id)
+        active = {
+            binding.skill_id
+            for binding in bindings
+            if binding.sync_status not in {"revoked", "cleaned"}
+        }
+        for skill_id in skill_ids:
+            if skill_id not in active:
+                await self.learning.create_binding(
+                    owner, installation_id, BindingCreate(skill_id=skill_id)
+                )
 
     def delegate_directory(self, job: TeamJob) -> list[dict[str, str]]:
         profile = self.current.get((job.owner, "agent", job.agent_id))
@@ -405,28 +585,57 @@ class TeamService:
             )
             job.snapshot = await self.snapshot(owner, agent_id)
             job.agent_revision = job.snapshot["agent"]["revision"]
+            executor, installation = await self._choose_executor(owner, agent_id)
+            job.executor = executor
+            job.installation_id = installation.id if installation else None
             if job.snapshot["agent"]["data"]["personal"]:
-                recent = [
-                    previous
-                    for previous in await self.store.jobs(owner, 100)
-                    if previous.kind == "conversation"
-                ][:8]
                 job.inputs = {
                     **job.inputs,
-                    "recent_conversations": [
-                        {
-                            "task_id": previous.id,
-                            "request": previous.text[:2000],
-                            "status": previous.status,
-                            "result": (previous.output or "")[:4000],
-                        }
-                        for previous in reversed(recent)
-                    ],
+                    "recent_conversations": self.context_builder.build(
+                        await self.store.jobs(owner, 100)
+                    ),
                 }
             job.root_id = job.id
             job, _ = await self.store.create_job(job)
         self._wake.set()
         return job
+
+    async def _choose_executor(
+        self, owner: str, agent_id: str
+    ) -> tuple[Literal["orbit", "external"], AgentInstallation | None]:
+        """有已连接 Claude Code 实例的角色交给实例执行，否则走 Orbit 自身。"""
+        installations = [
+            item
+            for item in await self.learning.store.installations(owner)
+            if item.agent_id == agent_id and item.enabled and item.connection_state == "connected"
+        ]
+        supported = [item for item in installations if item.engine in self.execution_backends]
+        if supported:
+            pending = await self.store.pending()
+            busy = Counter(
+                job.installation_id
+                for job in pending
+                if job.owner == owner
+                and job.executor == "external"
+                and job.status in {"queued", "running"}
+                and job.installation_id
+            )
+            chosen = min(supported, key=lambda item: busy.get(item.id, 0))
+            return "external", chosen
+        agent = await self.store.asset(owner, "agent", agent_id)
+        if agent.data.get("external"):
+            if installations:
+                raise TeamError(
+                    "EXTERNAL_ENGINE_UNSUPPORTED",
+                    "该接入实例的 engine 尚未注册执行器",
+                    422,
+                )
+            raise TeamError(
+                "EXTERNAL_INSTANCE_UNAVAILABLE",
+                "该外部角色还没有已连接的接入实例，请先启动并验证接入",
+                409,
+            )
+        return "orbit", None
 
     async def delegate(
         self,
@@ -439,7 +648,11 @@ class TeamService:
     ) -> TeamJob:
         if employee_id not in {item["id"] for item in self.delegate_directory(parent)}:
             raise TeamError("DELEGATE_DENIED", "该员工未获准接收派单，请在管理页申请授权", 403)
-        return await self._child(parent, employee_id, text, inputs, call_id, dependencies)
+        root_id = parent.root_id or parent.id
+        work_key = digest(["delegate", root_id, employee_id, " ".join(text.split())])
+        return await self._child(
+            parent, employee_id, text, inputs, call_id, dependencies, work_key=work_key
+        )
 
     async def assistance(self, parent: TeamJob, text: str, call_id: str) -> TeamJob:
         personal = next(
@@ -462,6 +675,8 @@ class TeamService:
         inputs: dict[str, Any],
         call_id: str,
         dependencies: list[str],
+        *,
+        work_key: str | None = None,
     ) -> TeamJob:
         async with self._submission_lock:
             current = await self.store.job(parent.owner, parent.id)
@@ -469,6 +684,17 @@ class TeamService:
                 raise TeamError("TASK_CLOSED", "原任务已经结束", 409)
             root_id = parent.root_id or parent.id
             family = await self.store.related(parent.owner, "root_id", root_id)
+            if work_key is not None:
+                existing = next(
+                    (
+                        item
+                        for item in family
+                        if item.work_key == work_key and item.status not in JOB_TERMINAL
+                    ),
+                    None,
+                )
+                if existing is not None:
+                    return existing
             if len(family) >= 16:
                 raise TeamError("DELEGATION_LIMIT", "当前任务的员工调用已达到上限")
             ancestors = {parent.id}
@@ -481,12 +707,14 @@ class TeamService:
                 if record.root_id != root_id or record.id in ancestors:
                     raise TeamError("DEPENDENCY_INVALID", "依赖必须是本任务中已有的独立子任务")
             snapshot = await self.snapshot(parent.owner, employee_id)
+            executor, installation = await self._choose_executor(parent.owner, employee_id)
             job, _ = await self.store.create_job(
                 TeamJob(
                     owner=parent.owner,
                     agent_id=employee_id,
                     agent_revision=snapshot["agent"]["revision"],
                     request_id="delegate:" + digest([parent.id, parent.attempt, call_id]),
+                    work_key=work_key,
                     text=text,
                     inputs={**self.task_inputs(inputs), "parent_task": parent.text},
                     snapshot=snapshot,
@@ -494,6 +722,8 @@ class TeamService:
                     root_id=root_id,
                     kind="employee",
                     dependencies=dependencies,
+                    executor=executor,
+                    installation_id=installation.id if installation else None,
                 )
             )
         self._wake.set()
@@ -527,10 +757,43 @@ class TeamService:
             return
         root = await self.store.job(job.owner, job.root_id or job.id)
         deadline_seconds = root.snapshot["agent"]["data"]["limits"]["timeout_seconds"]
-        elapsed = (datetime.now(UTC) - datetime.fromisoformat(root.created_at)).total_seconds()
+        budget_started_at = root.budget_started_at or root.created_at
+        elapsed = (datetime.now(UTC) - datetime.fromisoformat(budget_started_at)).total_seconds()
         if elapsed >= deadline_seconds:
             expired = await self.cancel(job.owner, job.id)
             expired.status, expired.error = "failed", "任务已超过期限，已停止后续工作"
+            children = await self.store.related(job.owner, "parent_id", expired.id)
+            completed = [
+                child
+                for child in children
+                if child.status == "completed"
+                and child.artifact is not None
+                and child.artifact.status == "completed"
+            ]
+            child_artifacts = [child.artifact for child in completed if child.artifact is not None]
+            if expired.output:
+                artifact = ResultArtifact.from_execution(
+                    expired.status, expired.output, expired.error
+                )
+            elif child_artifacts:
+                artifact = ResultArtifact.aggregate(child_artifacts).model_copy(
+                    update={
+                        "status": "partial",
+                        "unresolved": [
+                            *[item for value in child_artifacts for item in value.unresolved],
+                            expired.error,
+                        ],
+                    }
+                )
+            else:
+                artifact = ResultArtifact.from_execution(
+                    expired.status, expired.output, expired.error
+                )
+            if completed:
+                artifact = artifact.model_copy(
+                    update={"evidence_refs": [child.id for child in completed][:64]}
+                )
+            expired.artifact = artifact
             await self.store.save_job(expired, "task_expired")
             return
         if job.status == "waiting_permission":
@@ -559,10 +822,16 @@ class TeamService:
                     {"task_id": item.id, "output": item.output} for item in dependencies
                 ]
                 job.inputs = inputs
+            if job.executor == "external":
+                await self._start_external(job)
+                return
             definition, principal = self.compile(job)
             job = await self.store.bind_session(job, definition, principal, self.harness.store)
             self.by_session[job.session_id or ""] = job
             self.harness._schedule(job.session_id or "", job.owner, job.turn_id or "")
+            return
+        if job.executor == "external":
+            await self._recover_external(job)
             return
         if not job.session_id:
             return
@@ -602,6 +871,7 @@ class TeamService:
                 await self.store.save_job(job, "interaction_required")
             return
         if turn.status not in TERMINAL_TURNS:
+            await self._enforce_failure_budget(job, state)
             return
         children = await self.store.related(job.owner, "parent_id", job.id)
         output = turn.final_output
@@ -617,7 +887,150 @@ class TeamService:
         else:
             job.status = "cancelled" if turn.status == TurnStatus.CANCELLED else "failed"
             job.output, job.error = output, turn.stop_reason or "执行中断，请核对结果后处理"
+        job.artifact = ResultArtifact.from_execution(job.status, job.output, job.error)
         await self.store.save_job(job)
+
+    async def _enforce_failure_budget(self, job: TeamJob, state: SessionRecord) -> None:
+        """跨 turn 观察模型失败；同类失败达到预算时中止当前 turn。"""
+        previous = dict(job.budget_state.failure_counts)
+        decision = self.failure_policy.observe(job.budget_state, state.history)
+        if not decision.stop:
+            if job.budget_state.failure_counts != previous:
+                await self.store.save_job(job, "failure_budget_updated")
+            return
+        if job.session_id and job.turn_id:
+            try:
+                await self.harness.cancel(
+                    job.session_id,
+                    job.owner,
+                    job.turn_id,
+                    "failure-budget:"
+                    + digest([job.id, decision.code, decision.count, job.revision]),
+                )
+            except HarnessError:
+                log.warning("应用任务级失败预算时取消模型 turn 失败：%s", job.id)
+        job.status = "failed"
+        job.waiting_for = None
+        job.error = decision.reason or "任务级失败预算已耗尽"
+        job.artifact = ResultArtifact.from_execution(job.status, job.output, job.error)
+        await self.store.save_job(job, "failure_budget_exhausted")
+
+    async def _start_external(self, job: TeamJob) -> None:
+        if job.id in self._external_tasks:
+            return
+        if not job.installation_id:
+            job.status, job.error = "failed", "外部任务没有绑定接入实例"
+            await self.store.save_job(job)
+            return
+        installation = await self.learning.store.installation(job.owner, job.installation_id)
+        if not installation.enabled or installation.connection_state != "connected":
+            job.status, job.error = "failed", "绑定的外部接入实例不可用，请先恢复连接后重新派单"
+            await self.store.save_job(job)
+            return
+        backend = self.execution_backends.get(installation.engine)
+        if backend is None:
+            job.status, job.error = "failed", f"尚未注册外部执行器：{installation.engine}"
+            await self.store.save_job(job)
+            return
+        agent = job.snapshot.get("agent", {}).get("data", {})
+        cwd = Path(installation.workdir) if installation.workdir else Path.cwd()
+        allowed_tools = list(backend.web_tools) if installation.web_access else []
+        request = ExecutionRequest(
+            job_id=job.id,
+            role=str(agent.get("name", job.agent_id)),
+            description=str(agent.get("description", "")),
+            instructions=str(agent.get("instructions", "")),
+            task=job.text,
+            context=dict(job.inputs),
+            workdir=str(cwd),
+            allowed_tools=allowed_tools,
+            resume_session_id=job.engine_session_id if job.attempt > 1 else None,
+        )
+        job.status, job.waiting_for, job.error = "running", None, None
+        job.progress = ExecutionProgress(phase="starting", message="正在启动 Claude Code…")
+        job = await self.store.save_job(job, "job_started")
+        task = asyncio.create_task(
+            self._run_external(job, request, backend),
+            name="orbit-external-" + job.id,
+        )
+        self._external_tasks[job.id] = task
+
+    async def _record_external_progress(
+        self, owner: str, job_id: str, event: ExecutionProgress
+    ) -> None:
+        current = await self.store.job(owner, job_id)
+        if current.status in JOB_TERMINAL:
+            return
+        count = (current.progress.event_count if current.progress else 0) + 1
+        if event.session_id:
+            current.engine_session_id = event.session_id
+        current.progress = event.model_copy(update={"event_count": count})
+        current.budget_started_at = event.updated_at
+        checkpoint = ExecutionCheckpoint(
+            sequence=count,
+            attempt=current.attempt,
+            phase=event.phase,
+            message=event.message,
+            session_id=event.session_id or current.engine_session_id,
+            created_at=event.updated_at,
+        )
+        current.checkpoints = [*current.checkpoints[-31:], checkpoint]
+        await self.store.save_job(current, "job_progress")
+        if current.root_id and current.root_id != current.id:
+            try:
+                root = await self.store.job(owner, current.root_id)
+                if root.status not in JOB_TERMINAL and (
+                    root.budget_started_at is None or root.budget_started_at < event.updated_at
+                ):
+                    root.budget_started_at = event.updated_at
+                    await self.store.save_job(root, "job_lease_renewed")
+            except TeamError:
+                log.debug("外部进度更新根任务租约时遇到并发修改：%s", current.root_id)
+
+    async def _run_external(
+        self, job: TeamJob, request: ExecutionRequest, backend: ExecutionBackend
+    ) -> None:
+        try:
+
+            async def on_event(event: ExecutionProgress) -> None:
+                try:
+                    await self._record_external_progress(job.owner, job.id, event)
+                except Exception:
+                    log.warning("记录外部执行进度失败：%s", job.id, exc_info=True)
+
+            try:
+                result = await backend.execute(request, on_event=on_event)
+            except Exception as exc:
+                result = ResultArtifact(status="failed", unresolved=[f"外部执行异常：{exc}"])
+            current = await self.store.job(job.owner, job.id)
+            if current.status in JOB_TERMINAL:
+                return
+            current.waiting_for = None
+            if result.status == "completed":
+                current.status, current.output, current.error = "completed", result.summary, None
+            else:
+                current.status = "failed"
+                current.output = result.summary or None
+                current.error = result.unresolved[0] if result.unresolved else "外部执行失败"
+            current.artifact = result
+            await self.store.save_job(
+                current, "job_completed" if result.status == "completed" else "job_failed"
+            )
+            self._wake.set()
+        finally:
+            self._external_tasks.pop(job.id, None)
+
+    async def _recover_external(self, job: TeamJob) -> None:
+        if job.id in self._external_tasks:
+            return
+        if job.status == "running":
+            job.status = "failed"
+            job.error = "服务重启时外部任务被中断，结果未知，请先核对后再重新派单"
+        elif job.status not in JOB_TERMINAL:
+            job.status = "failed"
+            job.error = job.error or "外部任务状态不可恢复，请重新派单"
+        job.waiting_for = None
+        await self.store.save_job(job, "job_failed")
 
     def capabilities_removed(self, job: TeamJob) -> bool:
         profile = self.current.get((job.owner, "agent", job.agent_id))
@@ -664,7 +1077,11 @@ class TeamService:
         if job.status in JOB_TERMINAL:
             return job
         job.status, job.error = "cancelled", "用户已取消，已发生的操作仍需核对"
+        job.artifact = ResultArtifact.from_execution(job.status, job.output, job.error)
         job = await self.store.save_job(job)
+        external_task = self._external_tasks.get(job.id)
+        if external_task is not None:
+            external_task.cancel()
         if job.session_id:
             await self.harness.cancel(
                 job.session_id, owner, job.turn_id or "", "cancel:" + str(job.revision)
@@ -749,6 +1166,34 @@ class TeamService:
         self._wake.set()
         return job
 
+    async def resume_external(self, owner: str, job_id: str) -> TeamJob:
+        """由用户显式触发，用上一次持久化的 Claude Code session 继续根任务。"""
+        job = await self.store.job(owner, job_id)
+        eligibility = external_resume_eligibility(
+            executor=job.executor,
+            status=job.status,
+            engine_session_id=job.engine_session_id,
+            parent_id=job.parent_id,
+        )
+        if not eligibility.available:
+            raise TeamError(
+                eligibility.code or "TASK_NOT_RESUMABLE",
+                eligibility.reason or "当前任务不能从会话继续",
+                409,
+            )
+        job.status, job.error, job.permission_request = "queued", None, None
+        job.waiting_for = None
+        job.attempt += 1
+        job.output, job.artifact, job.notified = None, None, False
+        job.progress = ExecutionProgress(phase="queued", message="准备从上次会话继续…")
+        now = datetime.now(UTC).isoformat()
+        job.budget_started_at = now
+        job.budget_state.failure_window_started_at = now
+        job.budget_state.failure_counts = {}
+        job = await self.store.save_job(job, "job_resumed")
+        self._wake.set()
+        return job
+
     async def respond(
         self,
         owner: str,
@@ -772,6 +1217,14 @@ class TeamService:
     async def detail(self, owner: str, job_id: str) -> dict[str, Any]:
         job = await self.store.job(owner, job_id)
         result = job.model_dump(exclude={"snapshot", "owner"})
+        eligibility = external_resume_eligibility(
+            executor=job.executor,
+            status=job.status,
+            engine_session_id=job.engine_session_id,
+            parent_id=job.parent_id,
+        )
+        result["resume_external_available"] = eligibility.available
+        result["resume_external_reason"] = eligibility.reason
         result["agent_name"] = job.snapshot["agent"]["data"]["name"]
         result["interactions"] = []
         result["history"] = []

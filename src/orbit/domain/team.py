@@ -6,6 +6,12 @@ from pydantic import Field, field_validator
 
 from orbit.domain.harness import TurnLimits, identifier
 from orbit.domain.models import Model, utc_now
+from orbit.domain.orchestration import (
+    ExecutionCheckpoint,
+    ExecutionProgress,
+    ResultArtifact,
+    TaskBudgetState,
+)
 
 AssetKind = Literal["skill", "mcp", "agent"]
 JobStatus = Literal[
@@ -69,6 +75,8 @@ class EmployeeConfig(Model):
     description: str = Field(default="", max_length=1000)
     instructions: str = Field(min_length=1, max_length=24000)
     personal: bool = False
+    # 由接入实例自动创建的角色；派单时会路由到绑定它的已连接外部实例。
+    external: bool = False
     skills: list[str] = Field(default_factory=list, max_length=32)
     mcp: dict[str, list[str]] = Field(default_factory=dict, max_length=32)
     tools: list[str] = Field(default_factory=list, max_length=128)
@@ -105,6 +113,8 @@ class TeamJob(Model):
     agent_id: str
     agent_revision: int
     request_id: str
+    # 语义工作标识：同一根任务下同角色、同任务文本的进行中派单复用同一个工作项。
+    work_key: str | None = Field(default=None, max_length=128)
     request_fingerprint: str | None = None
     text: str
     inputs: dict[str, Any] = Field(default_factory=dict)
@@ -119,6 +129,13 @@ class TeamJob(Model):
     snapshot: dict[str, Any] = Field(default_factory=dict)
     output: str | None = None
     error: str | None = None
+    # 编排器消费的结构化结果；output 保留为原始文本兼容字段。
+    artifact: ResultArtifact | None = None
+    budget_state: TaskBudgetState = Field(default_factory=TaskBudgetState)
+    progress: ExecutionProgress | None = None
+    checkpoints: list[ExecutionCheckpoint] = Field(default_factory=list, max_length=32)
+    engine_session_id: str | None = None
+    budget_started_at: str | None = None
     permission_request: dict[str, Any] | None = None
     revision: int = 1
     attempt: int = 1
@@ -126,6 +143,9 @@ class TeamJob(Model):
     budget_session_id: str | None = None
     budget_turn_id: str | None = None
     previous_sessions: list[str] = Field(default_factory=list)
+    # orbit = Orbit 自己运行；external = 交给绑定的 Claude Code 接入实例执行。
+    executor: Literal["orbit", "external"] = "orbit"
+    installation_id: str | None = None
     created_at: str = Field(default_factory=utc_now)
     updated_at: str = Field(default_factory=utc_now)
 

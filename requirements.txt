@@ -72,7 +72,9 @@ pydantic-settings==2.16.3
 pyjwt==2.15.1
     # via mcp
 python-dotenv==1.2.4
-    # via pydantic-settings
+    # via
+    #   orbit-agent
+    #   pydantic-settings
 python-multipart==0.0.34
     # via mcp
 pywin32==312 ; sys_platform == 'win32'

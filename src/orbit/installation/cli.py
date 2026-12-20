@@ -25,10 +25,10 @@ def _print(value: Any) -> None:
     print(json.dumps(value, ensure_ascii=False, indent=2))
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Orbit 接入组件")
-    subparsers = parser.add_subparsers(dest="command", required=True)
+INSTALLATION_COMMANDS = frozenset({"install", "hook", "sync", "status", "import-skill", "remove"})
 
+
+def add_installation_commands(subparsers: Any) -> None:
     install = subparsers.add_parser("install", help="配置 Hook 并执行连通性检查")
     install.add_argument("--profile", required=True)
     install.add_argument("--server", required=True)
@@ -64,7 +64,8 @@ def main(argv: list[str] | None = None) -> int:
     remove = subparsers.add_parser("remove", help="移除 Orbit Hook 并保留用户配置")
     remove.add_argument("--profile", required=True)
 
-    args = parser.parse_args(argv)
+
+def run_installation_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if args.command == "install":
         try:
             component, result = InstallationComponent.install(
@@ -143,6 +144,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     parser.error("未知命令")
     return 2
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Orbit 接入组件")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    add_installation_commands(subparsers)
+    args = parser.parse_args(argv)
+    return run_installation_command(args, parser)
 
 
 if __name__ == "__main__":

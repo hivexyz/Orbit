@@ -13,6 +13,11 @@ from orbit.config.environment import environment_value
 from orbit.config.settings import Settings
 from orbit.domain.models import TERMINAL_STATUSES, TaskRequest, TaskStatus
 from orbit.entrypoints.api import create_app
+from orbit.installation.cli import (
+    INSTALLATION_COMMANDS,
+    add_installation_commands,
+    run_installation_command,
+)
 from orbit.skills.catalog import SkillCatalog
 
 
@@ -60,8 +65,11 @@ def main() -> None:
     skills_commands.add_parser("list", help="只列出元数据和诊断")
     show = skills_commands.add_parser("show", help="加载指定 Skill 的正文和资源目录")
     show.add_argument("name")
+    add_installation_commands(subparsers)
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    if args.command in INSTALLATION_COMMANDS:
+        sys.exit(run_installation_command(args, parser))
     try:
         settings = Settings.load(args.config)
         if args.command == "serve":

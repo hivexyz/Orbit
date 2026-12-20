@@ -8,7 +8,7 @@ import yaml
 from pydantic import ValidationError
 
 from orbit.config import settings as settings_module
-from orbit.config.environment import environment_value
+from orbit.config.environment import environment_value, model_api_key
 from orbit.config.models import AuthConfig, PlannerConfig, ToolConfig
 from orbit.config.settings import Settings
 
@@ -61,7 +61,7 @@ def test_settings_load_rejects_invalid_files(tmp_path, content):
     source = tmp_path / "orbit.yaml"
     source.write_text(content, encoding="utf-8")
     with pytest.raises((ValueError, ValidationError)):
-        Settings.load(source)
+        Settings.load(source, env_file=None)
 
 
 @pytest.mark.parametrize("suffix", [".bat", ".CMD"])
@@ -90,7 +90,7 @@ def test_settings_windows_rejects_implicit_shell_entrypoint(tmp_path, monkeypatc
         settings_module, "os", SimpleNamespace(name="nt", access=lambda *args: True, X_OK=os.X_OK)
     )
     with pytest.raises(ValueError, match="隐式使用 shell"):
-        Settings.load(config)
+        Settings.load(config, env_file=None)
 
 
 def test_environment_value_requires_defined_named_variable(monkeypatch):
@@ -101,6 +101,68 @@ def test_environment_value_requires_defined_named_variable(monkeypatch):
         environment_value("bad-name")
     monkeypatch.setenv("ORBIT_TEST_VALUE", "value")
     assert environment_value("ORBIT_TEST_VALUE") == "value"
+
+
+def test_dotenv_supplies_model_connection_and_process_env_wins(tmp_path, monkeypatch):
+    for name in ("ORBIT_MODEL_BASE_URL", "ORBIT_MODEL_NAME", "ORBIT_MODEL_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ORBIT_MODEL_NAME", "process-model")
+    (tmp_path / ".env").write_text(
+        "\n".join(
+            [
+                "ORBIT_MODEL_BASE_URL=https://dotenv.example/v1",
+                "ORBIT_MODEL_NAME=dotenv-model",
+                "ORBIT_MODEL_API_KEY=dotenv-key",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    source = tmp_path / "orbit.yaml"
+    source.write_text("planner:\n  kind: openai\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    loaded = Settings.load(source)
+
+    assert loaded.planner.base_url == "https://dotenv.example/v1"
+    assert loaded.planner.model == "process-model"
+    assert model_api_key(loaded.planner) == "dotenv-key"
+
+
+def test_dotenv_can_be_disabled(tmp_path, monkeypatch):
+    for name in ("ORBIT_MODEL_BASE_URL", "ORBIT_MODEL_NAME"):
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / ".env").write_text("ORBIT_MODEL_BASE_URL=https://dotenv.example/v1\n")
+    source = tmp_path / "orbit.yaml"
+    source.write_text("planner:\n  kind: openai\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    loaded = Settings.load(source, env_file=None)
+
+    assert loaded.planner.base_url == "https://api.openai.com/v1"
+
+
+def test_explicit_yaml_model_settings_take_precedence_over_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORBIT_MODEL_BASE_URL", "https://env.example/v1")
+    monkeypatch.setenv("ORBIT_MODEL_NAME", "env-model")
+    source = tmp_path / "orbit.yaml"
+    source.write_text(
+        "planner:\n  kind: openai\n  base_url: https://yaml.example/v1\n  model: yaml-model\n",
+        encoding="utf-8",
+    )
+
+    loaded = Settings.load(source, env_file=None)
+
+    assert loaded.planner.base_url == "https://yaml.example/v1"
+    assert loaded.planner.model == "yaml-model"
+
+
+def test_environment_model_url_is_validated(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORBIT_MODEL_BASE_URL", "ftp://invalid.example/v1")
+    source = tmp_path / "orbit.yaml"
+    source.write_text("planner:\n  kind: openai\n", encoding="utf-8")
+
+    with pytest.raises(ValidationError, match="HTTP"):
+        Settings.load(source, env_file=None)
 
 
 def test_auth_config_requires_credentials():
