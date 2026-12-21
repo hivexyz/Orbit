@@ -417,7 +417,7 @@ class InstallationRegistration(Model):
     engine: str = Field(min_length=1, max_length=64)
     # 省略 agent_id 时，服务端会为这次接入创建一个同名外部 Agent。
     agent_id: str | None = Field(default=None, min_length=1, max_length=128)
-    # 新建外部角色时的职责描述、执行要求和 Claude Code 工作目录。
+    # 新建外部角色时的职责描述、执行要求和工作目录。
     description: str = Field(default="", max_length=1000)
     instructions: str | None = Field(default=None, max_length=24000)
     workdir: str | None = Field(default=None, max_length=2048)

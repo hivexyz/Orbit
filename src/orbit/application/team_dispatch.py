@@ -103,6 +103,17 @@ class TeamExtensions:
         config = job.snapshot["agent"]["data"]
         result = []
         if config["personal"]:
+            result.append(
+                {
+                    "name": "list_agents",
+                    "description": "查看当前团队中已启用的 Agent 名单、职责和是否可派单（只读）。",
+                    "input_schema": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {},
+                    },
+                }
+            )
             employees = self.service.delegate_directory(job)
             if employees:
                 descriptions = "；".join(
@@ -166,6 +177,25 @@ class TeamExtensions:
     async def execute(self, session: SessionRecord, action: Action, call_id: str) -> ToolResult:
         job = self.service.by_session[session.id]
         try:
+            if action.name == "list_agents":
+                agents = await self.service.store.assets(job.owner, "agent")
+                delegates = set(job.snapshot["agent"]["data"].get("delegates", []))
+                return ToolResult(
+                    ok=True,
+                    output={
+                        "agents": [
+                            {
+                                "id": agent.id,
+                                "name": agent.data.get("name", ""),
+                                "description": agent.data.get("description", ""),
+                                "personal": bool(agent.data.get("personal")),
+                                "can_delegate": agent.id in delegates,
+                            }
+                            for agent in agents
+                            if agent.enabled
+                        ]
+                    },
+                )
             if action.name == "delegate_employee":
                 child = await self.service.delegate(
                     job,

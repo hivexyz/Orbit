@@ -8,6 +8,7 @@ import pytest
 from orbit.application.external_executor import (
     ClaudeCodeExecutor,
     ExternalExecutionResult,
+    TraeCliExecutor,
     _result_payload,
     resolve_workdir,
 )
@@ -187,3 +188,132 @@ async def test_executor_streams_progress_and_keeps_final_result(monkeypatch, tmp
     assert events[1].message == "先读取文件"
     assert "Read" in events[2].message
     assert events[0].session_id == "engine-sess"
+
+
+class _TraeFakeStdin:
+    def __init__(self):
+        self.data = b""
+
+    def write(self, data):
+        self.data += data
+
+    async def drain(self):
+        pass
+
+    def close(self):
+        pass
+
+
+class _TraeFakeStdout:
+    def __init__(self, lines):
+        self._lines = iter(lines)
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        try:
+            return next(self._lines)
+        except StopIteration:
+            raise StopAsyncIteration from None
+
+
+class _TraeFakeStderr:
+    async def read(self):
+        return b""
+
+
+class _TraeFakeProcess:
+    def __init__(self, lines, returncode=0):
+        self.stdin = _TraeFakeStdin()
+        self.stdout = _TraeFakeStdout([(json.dumps(line) + "\n").encode("utf-8") for line in lines])
+        self.stderr = _TraeFakeStderr()
+        self.returncode = None
+        self._returncode = returncode
+
+    async def wait(self):
+        self.returncode = self._returncode
+        return self._returncode
+
+
+async def test_trae_executor_parses_jsonl_events_and_passes_prompt_via_stdin(
+    monkeypatch, tmp_path: Path
+):
+    captured = {}
+    lines = [
+        {"type": "thread.started", "thread_id": "trae-sess-1"},
+        {"type": "turn.started"},
+        {
+            "type": "item.completed",
+            "item": {"id": "item_0", "type": "error", "message": "插件仓库不可访问"},
+        },
+        {
+            "type": "item.completed",
+            "item": {
+                "id": "item_1",
+                "type": "command_execution",
+                "command": "uname -s",
+                "aggregated_output": "Darwin\n",
+                "exit_code": 0,
+                "status": "completed",
+            },
+        },
+        {
+            "type": "item.completed",
+            "item": {"id": "item_2", "type": "agent_message", "text": "Darwin"},
+        },
+        {"type": "turn.completed", "usage": {}},
+    ]
+
+    async def fake_create(*args, **kwargs):
+        captured["args"] = args
+        captured["process"] = _TraeFakeProcess(lines)
+        return captured["process"]
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", fake_create)
+    events = []
+
+    async def on_event(event):
+        events.append(event)
+
+    executor = TraeCliExecutor("traecli")
+    result = await executor.run(
+        "第一行任务\n第二行任务",
+        cwd=tmp_path,
+        allowed_tools=("web_search",),
+        on_event=on_event,
+    )
+    assert result.ok and result.output == "Darwin"
+    assert captured["process"].stdin.data == "第一行任务\n第二行任务".encode()
+    args = captured["args"]
+    assert args[0] == "traecli"
+    assert "--search" in args
+    assert "-a" in args and args[args.index("-a") + 1] == "never"
+    assert "--sandbox" in args and args[args.index("--sandbox") + 1] == "workspace-write"
+    assert "exec" in args and "--json" in args and "--skip-git-repo-check" in args
+    assert "第一行任务" not in " ".join(str(item) for item in args)
+    assert events[0].session_id == "trae-sess-1"
+    assert events[0].message == "TRAE CLI 已启动"
+    assert any("uname -s" in event.message for event in events)
+    assert any(event.message == "Darwin" for event in events)
+    assert events[-1].phase == "completed"
+
+
+async def test_trae_executor_resume_command_and_failure_events(monkeypatch, tmp_path: Path):
+    executor = TraeCliExecutor("traecli")
+    args = executor._command("traecli", (), "thread-123")
+    assert args[-3:] == ["resume", "thread-123", "-"]
+    assert "--search" not in args
+    lines = [
+        {"type": "thread.started", "thread_id": "trae-sess-2"},
+        {"type": "turn.started"},
+        {"type": "turn.failed", "message": "模型调用失败"},
+    ]
+
+    async def fake_create(*args, **kwargs):
+        return _TraeFakeProcess(lines)
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", fake_create)
+    result = await executor.run("任务", cwd=tmp_path)
+    assert not result.ok
+    assert result.error == "模型调用失败"

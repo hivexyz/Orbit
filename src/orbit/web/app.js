@@ -2,6 +2,17 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const esc = (value = "") => String(value).replace(/[&<>"']/g, c => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 })[c]);
+// 通过 HTTP 访问远程 Orbit 时不是安全上下文，crypto.randomUUID 不可用；回退到 getRandomValues。
+function requestId() {
+  if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  if (globalThis.crypto?.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 const state = {
   inventory: { skills: [], mcp: [], agents: [], local_tools: [] }, tasks: [],
   status: {}, selected: null, creating: false, dirty: false, message: "", cursor: 0,
@@ -111,7 +122,7 @@ function setupPage() {
         <p>在「接入实例」里填一个名字、选择 Claude Code 或 TRAE CLI，一步创建对应的 Agent、登记实例并生成接入命令。接入后可以直接在实例卡片里勾选 Skill，不需要先组建内部团队。</p>
         <div class="toolbar"><button class="primary" data-action="open-installations">开始接入</button></div></section>
       <section class="v2-card"><h2>可选：启用个人助理团队</h2>
-        <p>需要 Orbit 托管的个人助理、产品经理、研发工程师和后台派单时再启用。仅接入本机 Claude Code 不需要打开这一层。</p>
+        <p>需要 Orbit 托管的个人助理、产品经理、研发工程师和后台派单时再启用。仅接入本机 Claude Code / TRAE CLI 不需要打开这一层。</p>
         <button data-action="enable-team">启用个人助理团队</button></section>
       <p class="muted">外部接入目前负责 Hook 采集和受管 Skill 同步。MCP、模型和系统权限仍由本机的 Claude Code / TRAE CLI 自己管理。</p>
     </div>`;
@@ -120,6 +131,7 @@ function workbench() {
   if (!hasTeam()) return setupPage();
   const roots = state.tasks.filter(job => job.kind === "conversation").reverse();
   const employees = state.inventory.agents.filter(agent => agent.enabled && !agent.data.personal);
+  const hasPersonal = state.inventory.agents.some(agent => agent.enabled && agent.data.personal);
   const messages = roots.length ? roots.map(job => {
     const attention = state.tasks.filter(item => (item.root_id === job.id || item.id === job.id) && ["permission", "question", "approval"].includes(item.waiting_for) && !["completed", "cancelled", "failed"].includes(item.status));
     return `
@@ -132,11 +144,12 @@ function workbench() {
     </article>`; }).join("") : `
     <div class="welcome"><h2>今天，想和团队完成什么？</h2>
       <p>把目标交给个人助手。它会安排专业员工，在有结果或需要你决定时回来找你。</p>
-      <div class="suggestions"><button data-action="suggest" data-text="帮我梳理一个个人任务管理工具的需求，先请产品经理给出范围和验收标准。">请产品经理梳理需求</button>
+      <div class="suggestions"><button data-action="suggest" data-text="帮我梳理一个个人任务管理工具的需求，先给出范围和验收标准。">梳理一个需求</button>
       <button data-action="suggest" data-text="介绍一下当前团队各自可以做什么，以及还需要配置哪些能力。">看看团队能做什么</button></div>
     </div>`;
   return `<header class="page-head"><div><h1>个人工作台</h1><p>交代目标，跟踪进展，把判断留给你。</p></div><div class="model-label">${esc(state.status.model || "正在连接")}</div></header>
     ${state.status.model_configured === false ? `<div class="banner">当前使用规则模式。连接模型后，个人助手才能理解需求并协调员工。你现在可以先配置团队。</div>` : ""}
+    ${!hasPersonal ? `<div class="banner">还没有启用的个人助手，请先到 <a href="/manage/agents" data-nav>Agent 团队</a> 创建并启用。</div>` : ""}
     <div class="workbench"><section class="conversation" aria-label="与个人助手对话">
       <div class="messages" id="messages">${messages}</div>
       <form class="composer" id="message-form"><label for="message" class="muted">交给个人助手</label>
@@ -159,7 +172,7 @@ function employeeForm(asset) {
   const skills = state.inventory.skills;
   const connections = state.inventory.mcp;
   return `<form id="agent-form">
-    <div class="field-grid"><label>员工名称<input type="text" name="name" value="${esc(data.name)}" required maxlength="80" placeholder="例如：产品经理"></label>
+    <div class="field-grid"><label>员工名称<input type="text" name="name" value="${esc(data.name)}" required maxlength="80" placeholder="例如：数据分析师"></label>
     <label>一句话职责<input type="text" name="description" value="${esc(data.description)}" maxlength="1000" placeholder="让个人助手知道何时找它"></label></div>
     <label>职责与工作要求<textarea name="instructions" required maxlength="24000" placeholder="描述任务范围、工作方法和交付要求…">${esc(data.instructions)}</textarea></label>
     ${checkbox("personal", "yes", "作为我的个人助手", data.personal, "负责与你对话、派单和汇总；同时只能启用一个个人助手。")}
@@ -208,7 +221,7 @@ function management() {
     <div class="management"><aside class="asset-list"><div class="list-head"><span>${records.length} 个${info.singular}</span><button data-action="new">新增</button></div><div class="asset-items">
       ${records.map(item => `<button class="asset-row ${item.id === state.selected && !state.creating ? "active" : ""}" data-action="select" data-id="${esc(item.id)}"><span class="name">${esc(item.data.name)}</span><span class="desc">${esc(item.data.description || item.data.url || "")}</span><span class="row-meta"><small>版本 ${item.revision}</small><span class="status ${item.enabled ? "ready" : "cancelled"}">${item.enabled ? "已启用" : "已停用"}</span></span></button>`).join("") || `<p class="empty" style="padding:20px">添加第一个${info.singular}。</p>`}
     </div></aside><section class="editor"><div class="editor-head"><div><h2>${esc(title)}</h2>${asset ? `<small>版本 ${asset.revision} · ${esc(usedBy(asset))}</small>` : `<small>注册后只向明确绑定的 Agent 开放。</small>`}</div>
-    ${asset ? `<button data-action="toggle" data-id="${esc(asset.id)}" class="${asset.enabled ? "danger" : ""}">${asset.enabled ? "停用" : "启用"}</button>` : ""}</div>
+    ${asset ? `<div class="toolbar tight"><button data-action="toggle" data-id="${esc(asset.id)}" class="${asset.enabled ? "danger" : ""}">${asset.enabled ? "停用" : "启用"}</button>${key === "agents" ? `<button class="danger" data-action="delete-agent" data-id="${esc(asset.id)}">删除</button>` : ""}</div>` : ""}</div>
     ${relatedTasks.length ? `<div class="preview"><strong>关联员工的进行中任务</strong>${relatedTasks.map(job => `<button class="quiet" data-action="task" data-id="${esc(job.id)}">${esc(job.agent_name)}：${esc(job.text.slice(0,45))} · ${esc(labels[job.status])}</button>`).join("")}</div>` : ""}
     ${form(asset)}</section></div>`;
 }
@@ -266,8 +279,8 @@ function installationCard(item) {
       <div class="editor-head"><div><h3>Skill 授权与同步</h3>
         <small>勾选即把 Skill 授权给绑定的 Agent，并以「跟随更新」安装到此实例；取消勾选会撤销授权并停止使用。</small></div>
         <button type="submit">保存配置</button></div>
-      <label class="workdir-field">Claude Code 工作目录（可选）<input type="text" name="workdir" value="${esc(item.workdir || "")}" maxlength="2048" placeholder="留空则使用 Orbit 服务启动目录"></label>
-      <label class="check web-access-field"><input type="checkbox" name="web_access" ${item.web_access ? "checked" : ""}><span>允许联网检索<small>仅给此实例的 Claude Code 额外授予 WebSearch 与 WebFetch 权限，默认关闭；联网内容可能含不可信指令，请只对可信任务开启。</small></span></label>
+      <label class="workdir-field">工作目录（可选）<input type="text" name="workdir" value="${esc(item.workdir || "")}" maxlength="2048" placeholder="留空则使用 Orbit 服务启动目录"></label>
+      <label class="check web-access-field"><input type="checkbox" name="web_access" ${item.web_access ? "checked" : ""}><span>允许联网检索<small>仅给此实例额外授予联网检索权限，默认关闭；联网内容可能含不可信指令，请只对可信任务开启。</small></span></label>
       <div class="check-grid">${state.inventory.skills.map(skill => `<label class="check"><input type="checkbox" name="skill" value="${esc(skill.id)}" ${skill.enabled && authorized.has(skill.id) ? "checked" : ""} ${skill.enabled ? "" : "disabled"}><span>${esc(skill.data.name)}<small>${esc(skill.enabled ? (skill.data.description || "（无说明）") : "已停用，保存配置时会移除该授权")}</small></span></label>`).join("") || `<small>还没有 Skill。先到 Skill 方法库注册。</small>`}</div>
       ${sharedCount > 1 ? `<p class="field-help">这个 Agent 同时绑定到 ${sharedCount} 个接入实例，Skill 授权由它们共享；取消授权会影响其他实例。</p>` : ""}
     </form>
@@ -598,6 +611,13 @@ document.addEventListener("click", async event => {
       const kind = { agents: "agent", skills: "skill", mcp: "mcp" }[section()];
       await api(`/assets/${kind}/${id}/enabled`, { method: "PUT", body: JSON.stringify({ revision: asset.revision, enabled: !asset.enabled }) });
       state.dirty = false; await refresh({ inventory: true }); notice("配置已更新");
+    } else if (action === "delete-agent") {
+      const asset = selectedAsset();
+      if (!asset) return;
+      if (!confirm(`确定删除 Agent「${asset.data.name}」吗？\n\n删除后不可恢复；绑定到它的接入实例和 Skill 安装关系也会移除，历史任务记录保留。`)) return;
+      await api(`/agents/${id}?revision=${asset.revision}`, { method: "DELETE" });
+      state.selected = null; state.creating = false; state.dirty = false;
+      await refresh({ inventory: true, learning: true }); render(); notice("Agent 已删除");
     } else if (action === "test-mcp") {
       if (state.dirty) { notice("请先保存连接配置，再测试。", true); return; }
       button.textContent = "正在连接…";
@@ -674,14 +694,14 @@ document.addEventListener("submit", async event => {
     }
     if (form.id === "message-form") {
       state.sending = true;
-      await send("/messages", { text: data.get("text"), request_id: crypto.randomUUID() });
+      await send("/messages", { text: data.get("text"), request_id: requestId() });
       state.message = ""; state.sending = false; await refresh();
       if ($("#messages")) $("#messages").scrollTop = $("#messages").scrollHeight;
       return;
     }
     if (form.dataset.reply) {
       await send(`/tasks/${form.dataset.reply}/reply`, {
-        interaction_id: form.dataset.interaction, request_id: crypto.randomUUID(),
+        interaction_id: form.dataset.interaction, request_id: requestId(),
         decision: button.value, answer: data.get("answer") || null,
       });
       await showTask(form.dataset.reply); await refresh(); return;

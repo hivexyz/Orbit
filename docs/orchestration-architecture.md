@@ -16,7 +16,7 @@
 | 预算 | `TaskBudgetState` | 跨 turn 的失败计数与失败窗口起点 |
 | 会话细节 | Harness session / turn | 单次尝试的模型、工具与审批轨迹 |
 
-外部引擎（目前为 Claude Code）实现 `ExecutionBackend`。它把引擎自身的结果格式
+外部引擎（Claude Code、TRAE CLI）实现 `ExecutionBackend`。它把引擎自身的结果格式
 归一为 `ResultArtifact`，TeamService 不再拼引擎参数、不解析引擎专属 JSON。
 TeamService 通过 `execution_backends: {engine -> ExecutionBackend}` 路由；网页工具
 名称等引擎专属能力由 adapter 的 `web_tools` 提供，新增外部引擎只需注册适配器。
@@ -46,9 +46,10 @@ TeamService 通过 `execution_backends: {engine -> ExecutionBackend}` 路由；�
    子任务结果以 `ResultArtifact` 摘要和元数据回流。
 4. 同一根任务下，`(root, employee, normalized_text)` 生成 `work_key`；重复提交会
    复用活跃中的子任务，而不是再次派发。
-5. 根任务的 120 秒是阶段预算：子任务等待时间不计入，每次子任务结果送达父任务都会
-   开启新阶段窗口与新的失败预算窗口；手动续跑会开启新尝试预算。外部执行器持续
-   上报的新进度会续期当前阶段租约，只有长时间无进度的阶段才会超时。
+5. 根任务的 120 秒是阶段预算：`waiting_for=employee` 期间暂停阶段计时，每次子任务
+   结果送达父任务都会开启新阶段窗口与新的失败预算窗口；手动续跑会开启新尝试预算。
+   外部 worker 领取任务后持有 `lease_id`，执行期间通过心跳和进度上报续租；只有租约
+   长时间没有续期时才标记失联并提示结果未知。
 6. `ResultArtifact.from_execution` 不允许把过期的旧输出包装成“完成”。超时、熔断后
    只能保留为 partial，并记录未解决原因。
 7. 对可能产生副作用的外部任务不做自动重放。只有根外部任务在用户显式触发
@@ -75,7 +76,7 @@ TeamService 通过 `execution_backends: {engine -> ExecutionBackend}` 路由；�
 
 - 外部执行中断后，`_recover_external` 不猜测结果是否已发生；任务标为失败，结果未知。
 - `engine_session_id` 和最近检查点持久化在 TeamJob；任务详情页可以在核对后点击
-  “从上次会话继续”，以 `--resume <session id>` 复用 Claude Code 会话。
+  “从上次会话继续”，按引擎恢复上次会话（Claude Code 用 `--resume <session id>`，TRAE CLI 用 `exec resume <thread id>`）。
 - 检查点是进度轨迹，不是可独立重放的完整快照。自动恢复/自动重试仍需显式的幂等
   保证，当前故意不做。
 - 内部会话的审批恢复走 `resume`，它保留原任务的真实截止时间并校验配置/权限是否

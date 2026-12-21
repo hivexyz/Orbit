@@ -3,6 +3,7 @@
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,6 +17,7 @@ from orbit.domain.orchestration import (
     ExecutionProgress,
     ExecutionRequest,
     RemoteCompletionReport,
+    RemoteHeartbeat,
     RemoteProgressReport,
     ResultArtifact,
     render_execution_prompt,
@@ -25,6 +27,7 @@ from orbit.domain.team import (
     McpRegistration,
     McpToolPolicy,
     TeamError,
+    TeamJob,
     TeamSubmission,
 )
 from orbit.entrypoints.api import create_app
@@ -126,6 +129,61 @@ async def test_async_employee_does_not_block_conversation_and_result_resumes_par
         assert finished.session_id != employee.session_id != result.session_id
     finally:
         model.release.set()
+        await service.stop()
+
+
+async def test_bootstrap_can_skip_default_agents(settings):
+    settings.team.seed_defaults = False
+    model = TeamModel()
+    service = TeamService(
+        settings, Authenticator(settings.auth), build_tools(settings), Redactor(), model
+    )
+    await service.start()
+    try:
+        await service.bootstrap("local")
+        assert await service.store.assets("local", "agent") == []
+        await service.bootstrap("local")
+        assert await service.store.assets("local", "agent") == []
+    finally:
+        await service.stop()
+
+
+async def test_personal_agent_can_list_agents_without_requesting_permission(settings):
+    service = await make_service(settings, TeamModel())
+    try:
+        personal = next(
+            agent
+            for agent in await service.store.assets("local", "agent")
+            if agent.data["personal"]
+        )
+        job = TeamJob(
+            owner="local",
+            agent_id=personal.id,
+            agent_revision=personal.revision,
+            request_id="list-agents",
+            text="当前有几个 Agent",
+            snapshot={
+                "agent": personal.model_dump(mode="json"),
+                "skills": [],
+                "mcp": [],
+            },
+        )
+        service.by_session["session-list-agents"] = job
+        session = SimpleNamespace(id="session-list-agents")
+        definitions = {item["name"]: item for item in service.extensions.definitions(session)}
+        assert "list_agents" in definitions
+        assert service.extensions.permission("list_agents") == "readonly"
+        result = await service.extensions.execute(
+            session, Action(kind="tool", name="list_agents", arguments={}), "call-list-agents"
+        )
+        assert result.ok
+        assert {item["name"] for item in result.output["agents"]} >= {
+            "产品经理",
+            "研发工程师",
+            "个人助手",
+        }
+        assert all("tools" not in item for item in result.output["agents"])
+    finally:
         await service.stop()
 
 
@@ -942,6 +1000,170 @@ async def test_personal_assistant_dispatches_to_connected_external_role(settings
             request for request in model.requests if request.text.startswith("员工任务已返回")
         ]
         assert returned and returned[-1].inputs["artifact"]["status"] == "completed"
+    finally:
+        await service.stop()
+
+
+async def test_trae_cli_instance_can_claim_external_task(settings, tmp_path):
+    from orbit.domain.learning import InstallationProbe, InstallationRegistration
+
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        installation, _, external_agent = await service.provision_installation(
+            "local",
+            InstallationRegistration(
+                name="mac-traex",
+                engine="trae-cli",
+                description="查询本机环境",
+                instructions="使用 TRAE CLI 完成检查并报告结果",
+                workdir=str(tmp_path),
+            ),
+        )
+        nonce = await service.learning.issue_probe("local", installation.id)
+        connected = await service.learning.complete_probe(
+            installation,
+            InstallationProbe(nonce=nonce["nonce"], engine_version="0.225.0"),
+        )
+        model.employee_id = external_agent.id
+        root = await service.submit(
+            "local", TeamSubmission(text="查询本机 IP", request_id="trae-root")
+        )
+        claim = await claim_external(service, connected)
+        child = await service.store.job("local", claim["job_id"])
+        assert child.executor == "external" and child.installation_id == connected.id
+        request = ExecutionRequest.model_validate(claim["request"])
+        assert request.workdir == str(tmp_path)
+        await service.complete_remote_execution(
+            connected,
+            child.id,
+            RemoteCompletionReport(
+                lease_id=claim["lease_id"],
+                artifact=ResultArtifact(status="completed", summary="10.37.87.251"),
+            ),
+        )
+        finished = await wait_status(service, root.id, {"completed"})
+        assert "10.37.87.251" in (finished.output or "")
+    finally:
+        await service.stop()
+
+
+async def test_parent_wait_for_external_employee_does_not_expire(settings, tmp_path):
+    from orbit.domain.learning import InstallationProbe, InstallationRegistration
+
+    settings.runtime.harness_budget.timeout_seconds = 0.3
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        installation, _, external_agent = await service.provision_installation(
+            "local",
+            InstallationRegistration(name="外部查询", engine="claude-code", workdir=str(tmp_path)),
+        )
+        nonce = await service.learning.issue_probe("local", installation.id)
+        connected = await service.learning.complete_probe(
+            installation,
+            InstallationProbe(nonce=nonce["nonce"], engine_version="2.1.145"),
+        )
+        model.employee_id = external_agent.id
+        root = await service.submit(
+            "local", TeamSubmission(text="等待外部员工", request_id="wait-employee")
+        )
+        for _ in range(100):
+            current = await service.store.job("local", root.id)
+            if current.waiting_for == "employee":
+                break
+            await asyncio.sleep(0.01)
+        assert current.waiting_for == "employee"
+        await asyncio.sleep(0.5)
+        waiting = await service.store.job("local", root.id)
+        assert waiting.status not in {"failed", "cancelled"}
+        assert waiting.waiting_for == "employee"
+        claim = await claim_external(service, connected)
+        await service.complete_remote_execution(
+            connected,
+            claim["job_id"],
+            RemoteCompletionReport(
+                lease_id=claim["lease_id"],
+                artifact=ResultArtifact(status="completed", summary="完成"),
+            ),
+        )
+        finished = await wait_status(service, root.id, {"completed"})
+        assert finished.status == "completed"
+    finally:
+        await service.stop()
+
+
+async def test_external_lease_expires_without_heartbeat(settings, tmp_path):
+    from orbit.domain.learning import InstallationProbe, InstallationRegistration
+
+    settings.learning.execution_lease_timeout_seconds = 0.2
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        installation, _, external_agent = await service.provision_installation(
+            "local",
+            InstallationRegistration(name="外部查询", engine="claude-code", workdir=str(tmp_path)),
+        )
+        nonce = await service.learning.issue_probe("local", installation.id)
+        connected = await service.learning.complete_probe(
+            installation,
+            InstallationProbe(nonce=nonce["nonce"], engine_version="2.1.145"),
+        )
+        model.employee_id = external_agent.id
+        root = await service.submit(
+            "local", TeamSubmission(text="执行后失联", request_id="lease-expire")
+        )
+        claim = await claim_external(service, connected)
+        failed = await wait_status(service, claim["job_id"], {"failed"}, wait_seconds=5)
+        assert "心跳超时" in (failed.error or "")
+        assert "结果未知" in (failed.error or "")
+        assert failed.lease_id is None
+        assert root.id
+    finally:
+        await service.stop()
+
+
+async def test_external_heartbeat_renews_lease(settings, tmp_path):
+    from orbit.domain.learning import InstallationProbe, InstallationRegistration
+
+    settings.learning.execution_lease_timeout_seconds = 0.3
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        installation, _, external_agent = await service.provision_installation(
+            "local",
+            InstallationRegistration(name="外部查询", engine="claude-code", workdir=str(tmp_path)),
+        )
+        nonce = await service.learning.issue_probe("local", installation.id)
+        connected = await service.learning.complete_probe(
+            installation,
+            InstallationProbe(nonce=nonce["nonce"], engine_version="2.1.145"),
+        )
+        model.employee_id = external_agent.id
+        root = await service.submit(
+            "local", TeamSubmission(text="执行中心跳", request_id="lease-heartbeat")
+        )
+        claim = await claim_external(service, connected)
+        await asyncio.sleep(0.2)
+        heartbeat = await service.heartbeat_remote_execution(
+            connected,
+            claim["job_id"],
+            RemoteHeartbeat(lease_id=claim["lease_id"]),
+        )
+        assert heartbeat == {"accepted": True, "cancelled": False}
+        await asyncio.sleep(0.2)
+        running = await service.store.job("local", claim["job_id"])
+        assert running.status == "running" and running.lease_id == claim["lease_id"]
+        await service.complete_remote_execution(
+            connected,
+            claim["job_id"],
+            RemoteCompletionReport(
+                lease_id=claim["lease_id"],
+                artifact=ResultArtifact(status="completed", summary="完成"),
+            ),
+        )
+        finished = await wait_status(service, root.id, {"completed"})
+        assert finished.status == "completed"
     finally:
         await service.stop()
 

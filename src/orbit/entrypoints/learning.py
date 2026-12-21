@@ -24,7 +24,11 @@ from orbit.domain.learning import (
     SkillPolicyUpdate,
 )
 from orbit.domain.models import Model, Principal
-from orbit.domain.orchestration import RemoteCompletionReport, RemoteProgressReport
+from orbit.domain.orchestration import (
+    RemoteCompletionReport,
+    RemoteHeartbeat,
+    RemoteProgressReport,
+)
 from orbit.domain.team import TeamError
 
 
@@ -459,6 +463,16 @@ def install_learning_routes(app: Any, team: TeamService, principal: Any) -> None
     ) -> dict[str, Any]:
         ensure_scope(installation, installation_id)
         return await team.record_remote_progress(installation, job_id, value)
+
+    @component.post("/{installation_id}/executions/{job_id}/heartbeat")
+    async def heartbeat_execution(
+        installation_id: str,
+        job_id: str,
+        value: RemoteHeartbeat,
+        installation: installation_dep,
+    ) -> dict[str, Any]:
+        ensure_scope(installation, installation_id)
+        return await team.heartbeat_remote_execution(installation, job_id, value)
 
     @component.post("/{installation_id}/executions/{job_id}/complete")
     async def complete_execution(

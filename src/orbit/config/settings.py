@@ -14,6 +14,7 @@ from orbit.config.models import (
     PlannerConfig,
     RuntimeConfig,
     SkillsConfig,
+    TeamConfig,
     ToolConfig,
 )
 from orbit.domain.harness import HARNESS_TOOL_NAMES
@@ -26,6 +27,7 @@ class Settings(Model):
     planner: PlannerConfig = Field(default_factory=PlannerConfig)
     tools: list[ToolConfig] = Field(default_factory=list)
     skills: SkillsConfig = Field(default_factory=SkillsConfig)
+    team: TeamConfig = Field(default_factory=TeamConfig)
     learning: LearningConfig = Field(default_factory=LearningConfig)
     _config_dir: Path = PrivateAttr(default_factory=Path.cwd)
 

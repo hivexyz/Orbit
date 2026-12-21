@@ -184,6 +184,12 @@ class SkillsConfig(Model):
         return self
 
 
+class TeamConfig(Model):
+    """个人 Agent 团队初始化配置；远程部署可关闭默认员工预置。"""
+
+    seed_defaults: bool = True
+
+
 class LearningConfig(Model):
     """V2 集中学习、验证与分发的后台参数；与前台任务预算分开。"""
 
@@ -194,6 +200,8 @@ class LearningConfig(Model):
     max_traces_per_job: int = Field(default=8, ge=1, le=100)
     max_events_per_trace: int = Field(default=200, ge=1, le=2000)
     timeout_seconds: float = Field(default=60, gt=0, le=3600)
+    # 外部 worker 领取任务后的租约超时；worker 定期心跳或上报进度续租。
+    execution_lease_timeout_seconds: float = Field(default=120, gt=0, le=86400)
     gap_timeout_seconds: float = Field(default=3600, gt=0, le=86400 * 7)
     max_package_bytes: int = Field(default=4 * 1024 * 1024, ge=1024, le=16 * 1024 * 1024)
     max_delivery_attempts: int = Field(default=5, ge=1, le=100)

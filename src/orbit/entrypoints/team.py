@@ -141,6 +141,14 @@ def install_team_routes(
         await team.changed(user.name)
         return record.model_dump(exclude={"owner"})
 
+    @router.delete("/agents/{asset_id}")
+    async def delete_agent(
+        asset_id: str, user: user_dep, revision: Annotated[int | None, Query(ge=1)] = None
+    ) -> dict:
+        record = await team.assets.delete_agent(user.name, asset_id, revision)
+        await team.changed(user.name)
+        return {"deleted": True, "id": record.id, "name": record.data.get("name", "")}
+
     @router.put("/assets/{kind}/{asset_id}/enabled")
     async def toggle(kind: AssetKind, asset_id: str, value: AssetToggle, user: user_dep) -> dict:
         record = await team.assets.toggle(user.name, kind, asset_id, value.revision, value.enabled)

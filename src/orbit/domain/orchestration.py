@@ -82,7 +82,7 @@ def external_resume_eligibility(
         )
     if not engine_session_id:
         return ExternalResumeEligibility(
-            code="SESSION_MISSING", reason="该任务没有可恢复的 Claude Code 会话"
+            code="SESSION_MISSING", reason="该任务没有可恢复的外部引擎会话"
         )
     return ExternalResumeEligibility(available=True)
 
@@ -173,3 +173,9 @@ class RemoteCompletionReport(Model):
     lease_id: str = Field(min_length=1, max_length=160)
     artifact: ResultArtifact
     engine_session_id: str | None = Field(default=None, max_length=256)
+
+
+class RemoteHeartbeat(Model):
+    """远端 worker 心跳续租；租约失效时由服务端拒绝续租。"""
+
+    lease_id: str = Field(min_length=1, max_length=160)

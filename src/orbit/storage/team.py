@@ -138,6 +138,131 @@ class TeamStore:
             )
             return record
 
+    async def delete_agent(
+        self, owner: str, asset_id: str, expected_revision: int | None = None
+    ) -> AssetRecord:
+        """删除 Agent，并在同一事务内解除委派引用和接入实例绑定。"""
+        async with self.ledger.transaction() as db:
+            cursor = await db.execute(
+                "SELECT payload FROM team_assets WHERE owner=? AND kind='agent' AND id=?",
+                (owner, asset_id),
+            )
+            row = await cursor.fetchone()
+            if not row:
+                raise TeamError("ASSET_NOT_FOUND", "Agent 不存在或当前用户无权访问", 404)
+            agent = AssetRecord.model_validate_json(row[0])
+            if expected_revision is not None and agent.revision != expected_revision:
+                raise TeamError("STALE_CONFIG", "配置已变化，请刷新后重试", 409)
+            cursor = await db.execute(
+                "SELECT COUNT(*) FROM team_jobs WHERE owner=? "
+                "AND json_extract(payload,'$.agent_id')=? "
+                "AND json_extract(payload,'$.status') NOT IN ('completed','failed','cancelled')",
+                (owner, asset_id),
+            )
+            active = await cursor.fetchone()
+            if active is not None and active[0]:
+                raise TeamError("AGENT_BUSY", "该 Agent 仍有进行中的任务，请先取消或等待完成", 409)
+            # 其他 Agent 的委派清单不能继续引用已删除员工，生成新版本而不是改写旧快照。
+            cursor = await db.execute(
+                "SELECT id,payload FROM team_assets WHERE owner=? AND kind='agent' AND id<>?",
+                (owner, asset_id),
+            )
+            for other_id, payload in await cursor.fetchall():
+                other = AssetRecord.model_validate_json(payload)
+                delegates = list(other.data.get("delegates", []))
+                if asset_id not in delegates:
+                    continue
+                data = dict(other.data)
+                data["delegates"] = [item for item in delegates if item != asset_id]
+                updated = other.model_copy(
+                    update={
+                        "revision": other.revision + 1,
+                        "data": data,
+                        "updated_at": utc_now(),
+                    }
+                )
+                encoded = updated.model_dump_json()
+                await db.execute(
+                    "UPDATE team_assets SET revision=?, payload=? "
+                    "WHERE owner=? AND kind='agent' AND id=?",
+                    (updated.revision, encoded, owner, other_id),
+                )
+                await db.execute(
+                    "INSERT INTO team_asset_versions VALUES (?,?,?,?,?)",
+                    (owner, "agent", other_id, updated.revision, encoded),
+                )
+                await db.execute(
+                    "INSERT INTO team_events(owner,kind,subject_id,data,created_at) "
+                    "VALUES (?,?,?,?,?)",
+                    (
+                        owner,
+                        "config_changed",
+                        other_id,
+                        json.dumps(
+                            {
+                                "kind": "agent",
+                                "revision": updated.revision,
+                                "enabled": updated.enabled,
+                            }
+                        ),
+                        utc_now(),
+                    ),
+                )
+            # 接入实例绑定在 Agent 上；删除员工时一并清理实例、令牌和安装关系，保留历史运行。
+            cursor = await db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_installations'"
+            )
+            installation_ids: list[str] = []
+            if await cursor.fetchone():
+                cursor = await db.execute(
+                    "SELECT id FROM agent_installations WHERE owner=? "
+                    "AND json_extract(payload,'$.agent_id')=?",
+                    (owner, asset_id),
+                )
+                installation_ids = [item[0] for item in await cursor.fetchall()]
+                for installation_id in installation_ids:
+                    await db.execute(
+                        "DELETE FROM installation_tokens WHERE owner=? AND installation_id=?",
+                        (owner, installation_id),
+                    )
+                    await db.execute(
+                        "DELETE FROM installation_probes WHERE owner=? AND installation_id=?",
+                        (owner, installation_id),
+                    )
+                    await db.execute(
+                        "DELETE FROM skill_bindings WHERE owner=? AND installation_id=?",
+                        (owner, installation_id),
+                    )
+                    await db.execute(
+                        "DELETE FROM delivery_jobs WHERE owner=? AND installation_id=?",
+                        (owner, installation_id),
+                    )
+                    await db.execute(
+                        "DELETE FROM agent_installations WHERE owner=? AND id=?",
+                        (owner, installation_id),
+                    )
+            await db.execute(
+                "DELETE FROM team_assets WHERE owner=? AND kind='agent' AND id=?",
+                (owner, asset_id),
+            )
+            await db.execute(
+                "INSERT INTO team_events(owner,kind,subject_id,data,created_at) VALUES (?,?,?,?,?)",
+                (
+                    owner,
+                    "agent_deleted",
+                    asset_id,
+                    json.dumps(
+                        {
+                            "name": agent.data.get("name", ""),
+                            "installations_removed": installation_ids,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    utc_now(),
+                ),
+            )
+            return agent
+
     async def create_job(self, job: TeamJob) -> tuple[TeamJob, bool]:
         request_hash = job.request_fingerprint or digest(
             {
@@ -390,6 +515,7 @@ class TeamStore:
                         },
                     )
                     parent.status, parent.turn_id = "running", turn.id
+                    parent.waiting_for = None
                     # 子任务等待不应吃掉父任务的推理时间。每次结果送达都视为新阶段，
                     # 重新开始这一阶段的墙钟预算和失败预算窗口。
                     parent.budget_started_at = utc_now()

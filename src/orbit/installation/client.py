@@ -99,6 +99,13 @@ class OrbitClient:
             json_body={"lease_id": lease_id, "event": event},
         )
 
+    def heartbeat_execution(self, job_id: str, lease_id: str) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/v1/installations/{self.installation_id}/executions/{job_id}/heartbeat",
+            json_body={"lease_id": lease_id},
+        )
+
     def complete_execution(
         self,
         job_id: str,

@@ -8,8 +8,10 @@ from pydantic import ValidationError
 
 from orbit.application.factory import build_tools
 from orbit.application.team_assets import TeamAssets, mcp_tool_name
+from orbit.domain.learning import AgentInstallation
 from orbit.domain.team import EmployeeConfig, McpRegistration, SkillEdit, TeamError, TeamJob
 from orbit.security.redaction import Redactor
+from orbit.storage.learning import LearningStore
 from orbit.storage.sqlite import TaskStore
 from orbit.storage.team import TeamStore
 
@@ -210,6 +212,56 @@ def test_employee_config_rejects_ambiguous_duplicates_and_blank_instructions():
         EmployeeConfig(name="研发", instructions="实现", tools=["read", "read"])
     with pytest.raises(ValidationError):
         EmployeeConfig(name="研发", instructions=" ")
+
+
+async def test_delete_agent_blocks_active_jobs_and_cleans_delegates_and_installations(team):
+    store, assets = team
+    learning = LearningStore(store.ledger)
+    await learning.initialize()
+    worker = await assets.save_employee(
+        "alice", EmployeeConfig(name="执行员工", instructions="执行任务")
+    )
+    personal = await assets.save_employee(
+        "alice",
+        EmployeeConfig(name="个人助手", instructions="协调", personal=True, delegates=[worker.id]),
+    )
+    await learning.create_installation(
+        AgentInstallation(
+            owner="alice",
+            name="执行实例",
+            engine="trae-cli",
+            agent_id=worker.id,
+        ),
+        "token-hash",
+        "token-prefix",
+    )
+    active, _ = await store.create_job(
+        TeamJob(
+            owner="alice",
+            agent_id=worker.id,
+            agent_revision=1,
+            request_id="active-job",
+            text="执行中",
+        )
+    )
+    with pytest.raises(TeamError) as busy:
+        await assets.delete_agent("alice", worker.id)
+    assert busy.value.code == "AGENT_BUSY"
+    with pytest.raises(TeamError) as stale:
+        await assets.delete_agent("alice", worker.id, revision=worker.revision + 1)
+    assert stale.value.code == "STALE_CONFIG"
+    cancelled = await store.save_job(active.model_copy(update={"status": "cancelled"}))
+    assert cancelled.status == "cancelled"
+    deleted = await assets.delete_agent("alice", worker.id, revision=worker.revision)
+    assert deleted.id == worker.id
+    remaining = await store.assets("alice", "agent")
+    assert [item.id for item in remaining] == [personal.id]
+    assert remaining[0].revision == personal.revision + 1
+    assert remaining[0].data["delegates"] == []
+    assert await learning.installations("alice") == []
+    assert await learning.installation_by_token("token-hash") is None
+    events = await store.events("alice")
+    assert any(event.kind == "agent_deleted" and event.subject_id == worker.id for event in events)
 
 
 async def test_configuration_survives_restart(settings):

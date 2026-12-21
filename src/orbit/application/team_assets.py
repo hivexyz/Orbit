@@ -278,6 +278,12 @@ class TeamAssets:
             expected_revision=config.revision,
         )
 
+    async def delete_agent(
+        self, owner: str, asset_id: str, revision: int | None = None
+    ) -> AssetRecord:
+        async with self._mutation:
+            return await self.store.delete_agent(owner, asset_id, revision)
+
     async def toggle(
         self, owner: str, kind: AssetKind, asset_id: str, revision: int, enabled: bool
     ) -> AssetRecord:
