@@ -1,6 +1,6 @@
 # Orbit V2：Agent 接入与 Skill 持续改进
 
-状态：已实现首个完整闭环（Claude Code 与 TRAE CLI / traex 适配器、接入组件、集中学习、验证发布与分发），逐项证据见[V2 验证记录](agent-learning-v2-verification.md)。讨论整理日期：2026-12-17。本文中的 V2 是产品阶段名称，不代表已经发布的软件包版本。
+状态：已实现首个完整闭环（Claude Code、TRAE CLI / traex 与 Codex CLI 适配器、接入组件、集中学习、验证发布与分发），逐项证据见[V2 验证记录](agent-learning-v2-verification.md)。讨论整理日期：2026-12-17。本文中的 V2 是产品阶段名称，不代表已经发布的软件包版本。
 
 ## 1. 版本目标
 

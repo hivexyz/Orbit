@@ -16,7 +16,7 @@
 | 预算 | `TaskBudgetState` | 跨 turn 的失败计数与失败窗口起点 |
 | 会话细节 | Harness session / turn | 单次尝试的模型、工具与审批轨迹 |
 
-外部引擎（Claude Code、TRAE CLI）实现 `ExecutionBackend`。它把引擎自身的结果格式
+外部引擎（Claude Code、TRAE CLI、Codex CLI）实现 `ExecutionBackend`。它把引擎自身的结果格式
 归一为 `ResultArtifact`，TeamService 不再拼引擎参数、不解析引擎专属 JSON。
 TeamService 通过 `execution_backends: {engine -> ExecutionBackend}` 路由；网页工具
 名称等引擎专属能力由 adapter 的 `web_tools` 提供，新增外部引擎只需注册适配器。
@@ -76,7 +76,7 @@ TeamService 通过 `execution_backends: {engine -> ExecutionBackend}` 路由；�
 
 - 外部执行中断后，`_recover_external` 不猜测结果是否已发生；任务标为失败，结果未知。
 - `engine_session_id` 和最近检查点持久化在 TeamJob；任务详情页可以在核对后点击
-  “从上次会话继续”，按引擎恢复上次会话（Claude Code 用 `--resume <session id>`，TRAE CLI 用 `exec resume <thread id>`）。
+  “从上次会话继续”，按引擎恢复上次会话（Claude Code 用 `--resume <session id>`，TRAE CLI 与 Codex CLI 用 `exec resume <thread id>`）。
 - 检查点是进度轨迹，不是可独立重放的完整快照。自动恢复/自动重试仍需显式的幂等
   保证，当前故意不做。
 - 内部会话的审批恢复走 `resume`，它保留原任务的真实截止时间并校验配置/权限是否

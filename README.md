@@ -6,7 +6,7 @@ Orbit 是参考 OpenWorker Harness 设计实现的 Python Agent 运行框架。�
 
 个人团队工作台提供与个人 Agent 的对话、异步员工任务，以及 Skill、MCP 和 Agent 的独立管理页。启动后访问服务根路径；配置与使用见[个人工作台说明](docs/personal-agent-quickstart.md)，验证范围见[MVP 验证记录](docs/personal-agent-mvp-verification.md)。
 
-[V2：Agent 接入与 Skill 持续改进](docs/agent-learning-v2.md) 已实现首个完整闭环：接入 Claude Code 与 TRAE CLI（traex）实例、自动采集 trace、集中学习生成候选、验证后发布，并分发给获准安装者。使用见[个人工作台说明](docs/personal-agent-quickstart.md)的 V2 接入章节，逐项证据见[V2 验证记录](docs/agent-learning-v2-verification.md)。
+[V2：Agent 接入与 Skill 持续改进](docs/agent-learning-v2.md) 已实现首个完整闭环：接入 Claude Code、TRAE CLI（traex）与 Codex CLI 实例、自动采集 trace、集中学习生成候选、验证后发布，并分发给获准安装者。使用见[个人工作台说明](docs/personal-agent-quickstart.md)的 V2 接入章节，逐项证据见[V2 验证记录](docs/agent-learning-v2-verification.md)。
 
 ## 1. 安装
 

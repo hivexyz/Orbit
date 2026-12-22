@@ -12,13 +12,15 @@ from orbit.domain.models import Model, utc_now
 from orbit.domain.team import TeamError
 
 TRACE_SCHEMA_VERSION = "1"
-SUPPORTED_ENGINES = frozenset({"claude-code", "trae-cli"})
+SUPPORTED_ENGINES = frozenset({"claude-code", "trae-cli", "codex-cli"})
 ENGINE_ALIASES = {
     "claude": "claude-code",
     "claude-code": "claude-code",
     "traex": "trae-cli",
     "traecli": "trae-cli",
     "trae-cli": "trae-cli",
+    "codex": "codex-cli",
+    "codex-cli": "codex-cli",
 }
 
 

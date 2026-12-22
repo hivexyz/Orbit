@@ -1,4 +1,4 @@
-"""通过 Claude Code 的非交互入口执行外部角色任务。"""
+"""通过 Claude Code、TRAE CLI 与 Codex CLI 的非交互入口执行外部角色任务。"""
 
 from __future__ import annotations
 
@@ -330,26 +330,59 @@ class ClaudeCodeExecutor:
         return ResultArtifact(status="failed", unresolved=[result.error or "Claude Code 执行失败"])
 
 
-def _trae_progress_events(
-    payload: dict[str, Any], session_id: str | None
+def _error_text(value: Any, fallback: str) -> str:
+    """兼容不同引擎的 error 字段：字符串、对象或嵌套 message。"""
+    if isinstance(value, str) and value.strip():
+        return value
+    if isinstance(value, dict):
+        for key in ("message", "detail", "error"):
+            item = value.get(key)
+            if isinstance(item, str) and item.strip():
+                return item
+        return json.dumps(value, ensure_ascii=False)
+    if value is None:
+        return fallback
+    return str(value)
+
+
+def _jsonl_progress_events(
+    payload: dict[str, Any],
+    session_id: str | None,
+    label: str,
+    ignore_error_prefixes: tuple[str, ...] = (),
 ) -> list[ExecutionProgress]:
-    """把 TRAE CLI exec --json 的 JSONL 事件压成可展示的进度摘要。"""
+    """把 Codex/TRAE CLI exec --json 的 JSONL 事件压成可展示的进度摘要。"""
+
+    def ignored(message: str) -> bool:
+        return any(message.startswith(prefix) for prefix in ignore_error_prefixes)
+
     kind = payload.get("type")
     if kind == "thread.started":
         return [
-            ExecutionProgress(phase="running", message="TRAE CLI 已启动", session_id=session_id)
+            ExecutionProgress(phase="running", message=f"{label} 已启动", session_id=session_id)
         ]
     if kind == "turn.started":
         return [
-            ExecutionProgress(phase="running", message="TRAE CLI 正在执行", session_id=session_id)
+            ExecutionProgress(phase="running", message=f"{label} 正在执行", session_id=session_id)
         ]
     if kind == "turn.completed":
         return [
-            ExecutionProgress(phase="completed", message="TRAE CLI 已完成", session_id=session_id)
+            ExecutionProgress(phase="completed", message=f"{label} 已完成", session_id=session_id)
         ]
     if kind == "turn.failed":
         return [
-            ExecutionProgress(phase="failed", message="TRAE CLI 执行失败", session_id=session_id)
+            ExecutionProgress(phase="failed", message=f"{label} 执行失败", session_id=session_id)
+        ]
+    if kind == "error":
+        message = _error_text(payload.get("message") or payload.get("error"), f"{label} 提示")
+        if ignored(message):
+            return []
+        return [
+            ExecutionProgress(
+                phase="running",
+                message=_clip(f"{label} 提示：" + message, 500),
+                session_id=session_id,
+            )
         ]
     if kind not in {"item.started", "item.completed"}:
         return []
@@ -381,40 +414,50 @@ def _trae_progress_events(
         return [
             ExecutionProgress(phase="running", message=f"调用 MCP：{name}", session_id=session_id)
         ]
+    elif item_type == "web_search":
+        return [ExecutionProgress(phase="running", message="执行网页搜索", session_id=session_id)]
+    elif item_type == "plan_update":
+        return [ExecutionProgress(phase="running", message="更新执行计划", session_id=session_id)]
     elif item_type == "error":
-        message = str(item.get("message") or "TRAE CLI 提示")
+        message = _error_text(item.get("message"), f"{label} 提示")
+        if ignored(message):
+            return []
         return [
             ExecutionProgress(
                 phase="running",
-                message=_clip("TRAE CLI 提示：" + message, 500),
+                message=_clip(f"{label} 提示：" + message, 500),
                 session_id=session_id,
             )
         ]
     return []
 
 
-class TraeCliExecutor:
-    """非交互调用本地 TRAE CLI（traecli / traex）；子进程 Hook 仍会采集 trace。"""
+class _JsonlCliExecutor:
+    """Codex 与 TRAE CLI 共用的 exec --json 子进程执行与 JSONL 解析。"""
 
-    kind = "trae-cli"
-    web_tools = ("web_search",)
+    kind = ""
+    web_tools: tuple[str, ...] = ()
+    display_name = ""
+    missing_command = ""
+    _ignore_error_prefixes: tuple[str, ...] = ()
 
     def __init__(self, executable: str | None = None) -> None:
         self._configured = executable
 
+    def _executable_names(self) -> tuple[str, ...]:
+        raise NotImplementedError
+
+    def _fallback_executable(self) -> str | None:
+        return None
+
     def executable(self) -> str | None:
         if self._configured:
             return self._configured
-        names = (
-            ("traecli.exe", "traex.exe", "traecli.cmd", "traex.cmd")
-            if os.name == "nt"
-            else ("traecli", "traex")
-        )
-        for name in names:
+        for name in self._executable_names():
             path = shutil.which(name)
             if path:
                 return path
-        return None
+        return self._fallback_executable()
 
     async def _terminate(self, process: asyncio.subprocess.Process) -> None:
         if process.returncode is not None:
@@ -443,24 +486,7 @@ class TraeCliExecutor:
     def _command(
         self, executable: str, allowed_tools: tuple[str, ...], resume_session_id: str | None
     ) -> list[str]:
-        args = [executable]
-        if "web_search" in allowed_tools:
-            args.append("--search")
-        # 非交互 worker 必须关闭人工审批；沙箱限制写入范围到当前工作目录。
-        args.extend(
-            [
-                "-a",
-                "never",
-                "--sandbox",
-                "workspace-write",
-                "exec",
-                "--json",
-                "--skip-git-repo-check",
-            ]
-        )
-        if resume_session_id:
-            args.extend(["resume", resume_session_id, "-"])
-        return args
+        raise NotImplementedError
 
     async def run(
         self,
@@ -473,9 +499,7 @@ class TraeCliExecutor:
     ) -> ExternalExecutionResult:
         executable = self.executable()
         if executable is None:
-            return ExternalExecutionResult(
-                False, error="找不到 TRAE CLI 命令 traecli/traex，请确认已安装并在 PATH 中"
-            )
+            return ExternalExecutionResult(False, error=self.missing_command)
         if not await asyncio.to_thread(cwd.is_dir):
             return ExternalExecutionResult(False, error=f"工作目录不存在：{cwd}")
         args = self._command(executable, allowed_tools, resume_session_id)
@@ -488,7 +512,7 @@ class TraeCliExecutor:
                 stderr=asyncio.subprocess.PIPE,
             )
         except OSError as exc:
-            return ExternalExecutionResult(False, error=f"无法启动 TRAE CLI：{exc}")
+            return ExternalExecutionResult(False, error=f"无法启动 {self.display_name}：{exc}")
         assert process.stdin is not None
         assert process.stdout is not None
         assert process.stderr is not None
@@ -526,7 +550,14 @@ class TraeCliExecutor:
                     turn_completed = True
                 elif kind == "turn.failed":
                     detail = payload.get("message") or payload.get("error")
-                    turn_failed = str(detail or "TRAE CLI 执行失败")
+                    turn_failed = _error_text(detail, f"{self.display_name} 执行失败")
+                elif kind == "error":
+                    message = _error_text(
+                        payload.get("message") or payload.get("error"),
+                        f"{self.display_name} 提示",
+                    )
+                    if not message.startswith(self._ignore_error_prefixes):
+                        errors.append(message)
                 item = payload.get("item")
                 if kind == "item.completed" and isinstance(item, dict):
                     item_type = item.get("type")
@@ -535,11 +566,17 @@ class TraeCliExecutor:
                         if isinstance(text, str):
                             last_message = text
                     elif item_type == "error":
-                        message = item.get("message")
-                        if isinstance(message, str) and message:
-                            errors.append(message)
+                        item_message = item.get("message")
+                        if (
+                            isinstance(item_message, str)
+                            and item_message
+                            and not item_message.startswith(self._ignore_error_prefixes)
+                        ):
+                            errors.append(item_message)
                 if on_event is not None:
-                    for progress in _trae_progress_events(payload, session_id):
+                    for progress in _jsonl_progress_events(
+                        payload, session_id, self.display_name, self._ignore_error_prefixes
+                    ):
                         try:
                             await on_event(progress)
                         except Exception:
@@ -559,19 +596,22 @@ class TraeCliExecutor:
                 False, output=_clip(last_message or ""), error=turn_failed
             )
         if returncode != 0:
-            detail = errors[-1] if errors else stderr.strip() or f"TRAE CLI 退出码 {returncode}"
+            detail = stderr.strip() or (
+                errors[-1] if errors else f"{self.display_name} 退出码 {returncode}"
+            )
             return ExternalExecutionResult(
                 False, output=_clip(last_message or ""), error=_clip(detail)
             )
         if not saw_event:
-            return ExternalExecutionResult(False, error="TRAE CLI 未返回结构化结果")
+            return ExternalExecutionResult(False, error=f"{self.display_name} 未返回结构化结果")
         if not turn_completed and last_message is None:
-            return ExternalExecutionResult(False, error="TRAE CLI 未返回完成结果")
+            return ExternalExecutionResult(False, error=f"{self.display_name} 未返回完成结果")
         return ExternalExecutionResult(True, output=_clip(last_message or ""))
 
     async def execute(
         self, request: ExecutionRequest, *, on_event: ProgressCallback | None = None
     ) -> ResultArtifact:
+        """ExecutionBackend 端口实现：把引擎结果归一为结构化 ResultArtifact。"""
         result = await self.run(
             render_execution_prompt(request),
             cwd=Path(request.workdir),
@@ -585,6 +625,106 @@ class TraeCliExecutor:
             return ResultArtifact(
                 status="partial",
                 summary=result.output,
-                unresolved=[result.error or "TRAE CLI 执行失败"],
+                unresolved=[result.error or f"{self.display_name} 执行失败"],
             )
-        return ResultArtifact(status="failed", unresolved=[result.error or "TRAE CLI 执行失败"])
+        return ResultArtifact(
+            status="failed", unresolved=[result.error or f"{self.display_name} 执行失败"]
+        )
+
+
+class TraeCliExecutor(_JsonlCliExecutor):
+    """非交互调用本地 TRAE CLI（traecli / traex）；子进程 Hook 仍会采集 trace。"""
+
+    kind = "trae-cli"
+    web_tools = ("web_search",)
+    display_name = "TRAE CLI"
+    missing_command = "找不到 TRAE CLI 命令 traecli/traex，请确认已安装并在 PATH 中"
+
+    def _executable_names(self) -> tuple[str, ...]:
+        if os.name == "nt":
+            return ("traecli.exe", "traex.exe", "traecli.cmd", "traex.cmd")
+        return ("traecli", "traex")
+
+    def _command(
+        self, executable: str, allowed_tools: tuple[str, ...], resume_session_id: str | None
+    ) -> list[str]:
+        args = [executable]
+        if "web_search" in allowed_tools:
+            args.append("--search")
+        # 非交互 worker 必须关闭人工审批；沙箱限制写入范围到当前工作目录。
+        args.extend(
+            [
+                "-a",
+                "never",
+                "--sandbox",
+                "workspace-write",
+                "exec",
+                "--json",
+                "--skip-git-repo-check",
+            ]
+        )
+        if resume_session_id:
+            args.extend(["resume", resume_session_id, "-"])
+        return args
+
+
+class CodexExecutor(_JsonlCliExecutor):
+    """非交互调用本地 Codex CLI；Hook 由接入组件写入，worker 自动信任后采集 trace。"""
+
+    kind = "codex-cli"
+    web_tools = ("web_search",)
+    display_name = "Codex CLI"
+    missing_command = "找不到 Codex CLI 命令 codex，请确认已安装并在 PATH 中"
+    # Codex 每次执行都会输出这些诊断告警；它们不是任务失败，不进入进度和错误摘要。
+    _ignore_error_prefixes = (
+        "`--dangerously-bypass-hook-trust` is enabled.",
+        "Under-development features enabled:",
+    )
+
+    def _executable_names(self) -> tuple[str, ...]:
+        if os.name == "nt":
+            return ("codex.cmd", "codex.exe", "codex")
+        return ("codex",)
+
+    def _fallback_executable(self) -> str | None:
+        """兼容非登录进程 PATH 不含 npm-global 的常见安装位置。"""
+        home = Path.home()
+        if os.name == "nt":
+            candidates = [
+                home / "AppData" / "Roaming" / "npm" / "codex.cmd",
+                home / "AppData" / "Roaming" / "npm" / "codex.exe",
+            ]
+        else:
+            candidates = [
+                home / ".npm-global" / "bin" / "codex",
+                home / ".local" / "bin" / "codex",
+                Path("/opt/homebrew/bin/codex"),
+                Path("/usr/local/bin/codex"),
+            ]
+        for candidate in candidates:
+            if candidate.is_file() and (os.name == "nt" or os.access(candidate, os.X_OK)):
+                return str(candidate)
+        return None
+
+    def _command(
+        self, executable: str, allowed_tools: tuple[str, ...], resume_session_id: str | None
+    ) -> list[str]:
+        # -a never 与 --search 是 codex 顶层全局选项，必须放在 exec 子命令之前。
+        args = [executable, "-a", "never"]
+        if "web_search" in allowed_tools:
+            args.append("--search")
+        args.extend(
+            [
+                "exec",
+                "--json",
+                # 非交互 worker 不等待人工审批，沙箱限制写入范围到当前工作目录。
+                "--sandbox",
+                "workspace-write",
+                "--skip-git-repo-check",
+                # Orbit 组件刚写入并备份了 Hook；自动化 worker 显式跳过交互式哈希信任。
+                "--dangerously-bypass-hook-trust",
+            ]
+        )
+        if resume_session_id:
+            args.extend(["resume", resume_session_id, "-"])
+        return args

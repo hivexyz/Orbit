@@ -11,6 +11,7 @@ from typing import Any, Literal, cast
 
 from orbit.application.external_executor import (
     ClaudeCodeExecutor,
+    CodexExecutor,
     TraeCliExecutor,
     resolve_workdir,
 )
@@ -147,6 +148,7 @@ class TeamService:
         self.execution_backends: dict[str, ExecutionBackend] = {
             "claude-code": default_backend,
             "trae-cli": cast(ExecutionBackend, TraeCliExecutor()),
+            "codex-cli": cast(ExecutionBackend, CodexExecutor()),
         }
         self._external_tasks: dict[str, asyncio.Task[None]] = {}
         self.context_builder = TeamContextBuilder.from_memory(self.settings.runtime.memory)

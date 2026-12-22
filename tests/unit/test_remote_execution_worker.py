@@ -89,8 +89,10 @@ def test_worker_claims_executes_and_completes_with_session_id():
 def test_worker_selects_engine_specific_executor():
     claude = ExecutionWorker(SimpleNamespace(engine="claude-code", client=FakeClient(None)))
     trae = ExecutionWorker(SimpleNamespace(engine="trae-cli", client=FakeClient(None)))
+    codex = ExecutionWorker(SimpleNamespace(engine="codex-cli", client=FakeClient(None)))
     assert claude.executor is not None and claude.executor.kind == "claude-code"
     assert trae.executor is not None and trae.executor.kind == "trae-cli"
+    assert codex.executor is not None and codex.executor.kind == "codex-cli"
 
 
 def test_worker_reports_unsupported_engine():

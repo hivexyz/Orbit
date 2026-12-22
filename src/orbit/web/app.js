@@ -19,6 +19,7 @@ const state = {
   sending: false, connected: false, eventController: null,
   installations: [], runs: [], learningJobs: [], candidates: [], bindings: [],
   deliveries: [], releaseData: null, evaluationData: null, selectedSkill: null, lastInstallation: null,
+  workerCommand: null,
 };
 const labels = {
   queued: "排队中", running: "执行中", waiting: "等待处理", waiting_permission: "需要授权",
@@ -251,14 +252,14 @@ function installationForm() {
   const skills = state.inventory.skills;
   return `<form id="installation-form" class="v2-card"><h2>接入一个 Agent</h2>
     <div class="field-grid"><label>名称<input name="name" required maxlength="80" placeholder="例如：本机 Claude Code"></label>
-    <label>执行引擎<select name="engine"><option value="claude-code">Claude Code（已通过契约验证）</option><option value="trae-cli">TRAE CLI / traex（已通过契约验证）</option></select></label></div>
+    <label>执行引擎<select name="engine"><option value="claude-code">Claude Code（已通过契约验证）</option><option value="trae-cli">TRAE CLI / traex（已通过契约验证）</option><option value="codex-cli">Codex CLI（已通过契约验证）</option></select></label></div>
     <p class="field-help">默认会用这里的名称自动创建一个新的执行角色 Agent 并绑定到新实例；个人助理会按角色职责把任务派给这个实例。</p>
     <label data-new-agent-only>角色职责（个人助理据此派单）<input name="description" maxlength="1000" placeholder="例如：负责需求分析、PRD 与验收标准；需要澄清需求时找我"></label>
     <label data-new-agent-only>补充执行要求（可选）<textarea name="instructions" maxlength="24000" placeholder="例如：输出前先列出假设和未确认的问题，不要虚构测试结果。"></textarea></label>
     <label>工作目录（可选）<input name="workdir" maxlength="2048" placeholder="例如：D:/Projects/my-app；留空使用 Orbit 服务启动目录"></label>
     <fieldset data-new-agent-only><legend>初始 Skill（可选，仅新建 Agent 时生效）</legend>
       ${skills.map(skill => checkbox("skills", skill.id, skill.data.name, false, `${skill.enabled ? "" : "已停用 · "}${skill.data.description || "（无说明）"}`, !skill.enabled)).join("") || `<small>还没有 Skill。可以先接入，再回到实例卡片里为它配置 Skill。</small>`}
-      <p class="field-help">选中的 Skill 会授权给新 Agent，并以「跟随更新」绑定到这个实例。MCP 同步暂未接入外部实例；模型和系统工具权限仍由 Claude Code / TRAE CLI 自己管理。</p>
+      <p class="field-help">选中的 Skill 会授权给新 Agent，并以「跟随更新」绑定到这个实例。MCP 同步暂未接入外部实例；模型和系统工具权限仍由 Claude Code / TRAE CLI / Codex CLI 自己管理。</p>
     </fieldset>
     ${agents.length ? `<details><summary>复用已有 Agent（可选）</summary>
       <label>已有 Agent<select name="agent_id"><option value="">不选：创建同名的新 Agent</option>${agents.map(agent => `<option value="${esc(agent.id)}">${esc(agent.data.name)}${agent.enabled ? "" : "（已停用）"}</option>`).join("")}</select></label>
@@ -283,7 +284,8 @@ function installationCard(item) {
     <div class="editor-head"><div><h2>${esc(item.name)} ${badge(item.connection_state)}</h2>
       <small>${esc(item.engine)} ${esc(item.engine_version || "版本未知")} · 绑定 <a href="/manage/agents?edit=${encodeURIComponent(item.agent_id)}" data-nav>${esc(agent?.data.name || item.agent_id)}</a> · ${esc(item.token_prefix || "")}…</small>
       <small>角色职责：${esc(agent?.data.description || "未填写（个人助理无法据此选择）")} · 工作目录：${esc(item.workdir || "使用 Orbit 服务启动目录")}</small></div>
-      <div class="toolbar tight"><button data-action="installation-toggle" data-id="${esc(item.id)}" data-enabled="${item.enabled ? "false" : "true"}">${item.enabled ? "断开" : "启用"}</button><button class="danger" data-action="delete-installation" data-id="${esc(item.id)}">删除</button></div></div>
+      <div class="toolbar tight">${item.enabled ? `<button data-action="worker-command" data-id="${esc(item.id)}">激活 Worker</button>` : ""}<button data-action="installation-toggle" data-id="${esc(item.id)}" data-enabled="${item.enabled ? "false" : "true"}">${item.enabled ? "断开" : "启用"}</button><button class="danger" data-action="delete-installation" data-id="${esc(item.id)}">删除</button></div></div>
+    ${state.workerCommand?.installationId === item.id ? `<div class="preview"><strong>启动 Worker 命令</strong><p>Profile：<code>${esc(state.workerCommand.profile || "")}</code></p><pre>${esc(state.workerCommand.command || "")}</pre><small>${esc(state.workerCommand.note || "")}</small><small>旧版 Orbit 可用：<code>${esc(state.workerCommand.fallback_command || "")}</code></small><small>希望登录后自动启动：<code>${esc(state.workerCommand.autostart_command || "")}</code></small></div>` : ""}
     <div class="v2-facts">
       <div><strong>连通性</strong>${connectivity.verified ? `<span class="status completed">已验证</span><small>${esc(connectivity.checked_at || "")}</small>` : `<span class="status waiting">未验证</span>`}</div>
       <div><strong>可采集事件</strong>${(caps.events || []).map(e => `<code>${esc(e)}</code>`).join(" ") || `<small>未知</small>`}</div>
@@ -651,6 +653,10 @@ document.addEventListener("click", async event => {
     await refresh({ inventory: true, learning: true }); await showTask(id);
     } else if (action === "refresh-learning") {
       await refresh({ inventory: true, learning: true }); render();
+    } else if (action === "worker-command") {
+      const result = await api(`/installations/${id}/worker-command`, { method: "POST" });
+      state.workerCommand = { installationId: id, ...result };
+      render(); notice("已生成启动 Worker 命令");
     } else if (action === "installation-toggle") {
       await send(`/installations/${id}/enabled`, { enabled: button.dataset.enabled === "true" }, "PUT");
       await refresh({ inventory: true, learning: true }); render(); notice("接入实例状态已更新");

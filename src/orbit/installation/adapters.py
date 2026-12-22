@@ -1,4 +1,4 @@
-"""执行引擎适配器：Claude Code 与 TRAE CLI（traex）通过 Hook 契约接入。"""
+"""执行引擎适配器：Claude Code、TRAE CLI（traex）与 Codex CLI 通过 Hook 契约接入。"""
 
 import hashlib
 import json
@@ -60,6 +60,27 @@ COMPATIBILITY_MATRIX: tuple[EngineCompatibility, ...] = (
             "无法从 Hook 观察到模型内部思考过程；实际加载未知时保持未知",
         ),
     ),
+    EngineCompatibility(
+        engine="codex-cli",
+        versions=">=0.172",
+        status="supported",
+        verified_events=(
+            "SessionStart",
+            "UserPromptSubmit",
+            "PreToolUse",
+            "PostToolUse",
+            "Stop",
+            "Interrupt",
+            "SessionEnd",
+        ),
+        limitations=(
+            "仅配置 ~/.codex/hooks.json 与 ~/.agents/skills，不控制系统 Shell 与宿主权限",
+            "Codex 对用户 Hook 有按哈希信任机制；worker 通过 "
+            "--dangerously-bypass-hook-trust 运行组件写入的 Hook，交互会话首次需在 Codex 中信任",
+            "外部 CLI 不支持按并行会话隔离 Skill 发现目录，需等待会话空闲后切换",
+            "Codex 通过提示注入加载 Skill，Hook 无法稳定观测实际加载；used_skills 可能保持未知",
+        ),
+    ),
 )
 
 
@@ -83,10 +104,13 @@ class EngineAdapter(Protocol):
 
     def waiting_for(self, event_name: str, payload: dict[str, Any]) -> str | None: ...
 
+    def session_end_anomaly(self, event_kinds: set[str]) -> str | None: ...
+
 
 class _HookAdapter:
     engine = ""
     _write_tools: frozenset[str] = frozenset()
+    _skill_load_observability = "inferred_from_tool_call"
 
     @property
     def hook_events(self) -> tuple[str, ...]:
@@ -145,7 +169,7 @@ class _HookAdapter:
             "observable": {
                 "hook_events": True,
                 "tool_calls": True,
-                "skill_load": "inferred_from_tool_call",
+                "skill_load": self._skill_load_observability,
                 "model_thinking": False,
             },
         }
@@ -183,6 +207,10 @@ class _HookAdapter:
                 return "permission"
             if "idle" in kind or "input" in kind or "等待" in message or "输入" in message:
                 return "input"
+        return None
+
+    def session_end_anomaly(self, event_kinds: set[str]) -> str | None:
+        """默认不额外限制；子类可识别引擎特有的异常结束模式。"""
         return None
 
 
@@ -264,12 +292,58 @@ class TraeCliAdapter(_HookAdapter):
         return super().waiting_for(event_name, payload)
 
 
+class CodexAdapter(_HookAdapter):
+    """Codex CLI Hook 与用户 Skill 目录适配。"""
+
+    engine = "codex-cli"
+    _write_tools = frozenset({"Bash", "apply_patch", "Write", "Edit", "MultiEdit", "NotebookEdit"})
+    # Codex 的 Skill 通过提示注入/提及加载，不像 Claude 那样稳定经过 Skill 工具调用。
+    _skill_load_observability = "unknown"
+
+    @property
+    def hook_events(self) -> tuple[str, ...]:
+        return (
+            "SessionStart",
+            "UserPromptSubmit",
+            "PreToolUse",
+            "PostToolUse",
+            "Stop",
+            "Interrupt",
+            "SessionEnd",
+        )
+
+    def settings_path(self, config_dir: Path) -> Path:
+        return config_dir.expanduser() / "hooks.json"
+
+    def skill_dir(self, config_dir: Path, override: str | None = None) -> Path:
+        if override:
+            return Path(override).expanduser()
+        root = config_dir.expanduser()
+        # Codex 官方用户级 Skill 目录是 ~/.agents/skills；配置目录为 ~/.codex 时
+        # 从父目录推导，保证测试环境与默认 home 布局一致。
+        if root.name == ".codex":
+            return root.parent / ".agents" / "skills"
+        return Path.home() / ".agents" / "skills"
+
+    def config_layout(self) -> dict[str, str]:
+        return {"hooks": "hooks.json", "skills": "~/.agents/skills"}
+
+    def session_end_anomaly(self, event_kinds: set[str]) -> str | None:
+        # 实测 Codex 在 turn.failed 时不会触发 Stop，只发 SessionEnd(reason=other)；
+        # 若已有用户回合却没有 Stop，不能把该 trace 当作业务完成。
+        if "turn_started" in event_kinds and "turn_stopped" not in event_kinds:
+            return "Codex 会话结束时未观察到正常 Stop 事件，回合可能失败或被中断"
+        return None
+
+
 def adapter_for(engine: str) -> EngineAdapter:
     normalized = normalize_engine(engine)
     if normalized == "claude-code":
         return ClaudeCodeAdapter()
     if normalized == "trae-cli":
         return TraeCliAdapter()
+    if normalized == "codex-cli":
+        return CodexAdapter()
     raise ValueError(f"执行引擎 {engine} 尚未通过兼容性验收")
 
 

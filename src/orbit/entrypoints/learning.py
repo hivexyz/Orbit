@@ -1,5 +1,6 @@
 """V2 接入、trace、学习、发布与分发 API：管理端与接入组件端分离鉴权。"""
 
+import re
 import shlex
 from typing import Annotated, Any
 from urllib.parse import urlsplit
@@ -9,6 +10,7 @@ from pydantic import Field
 
 from orbit.application.team_service import TeamService
 from orbit.domain.learning import (
+    AgentInstallation,
     BindingCreate,
     BindingUpdate,
     DeliveryAck,
@@ -50,6 +52,75 @@ class SyncRequest(Model):
 
 def _public_installation(record: Any) -> dict[str, Any]:
     return record.model_dump(exclude={"owner"})
+
+
+PROFILE_NAMES = {
+    "claude-code": "profile.json",
+    "trae-cli": "trae-profile.json",
+    "codex-cli": "codex-profile.json",
+}
+
+
+def _is_windows_path(value: str) -> bool:
+    return bool(re.match(r"^[A-Za-z]:[\\/]", value)) or "\\" in value
+
+
+def _join_remote_path(directory: str, filename: str, windows: bool) -> str:
+    if windows:
+        return directory.rstrip("\\/") + "\\" + filename
+    return directory.rstrip("/") + "/" + filename
+
+
+def _quote_remote_arg(value: str, windows: bool) -> str:
+    if windows:
+        return '"' + value.replace('"', '""') + '"'
+    return shlex.quote(value)
+
+
+def _worker_command(record: AgentInstallation) -> dict[str, Any]:
+    """生成在目标机器上重新拉起 worker 的命令；不重新下发 Token。"""
+    config = record.config_state if isinstance(record.config_state, dict) else {}
+    profile_value = config.get("profile_path")
+    state_value = config.get("state_dir")
+    profile_path = profile_value.strip() if isinstance(profile_value, str) else ""
+    state_dir = state_value.strip() if isinstance(state_value, str) else ""
+    windows = _is_windows_path(profile_path or state_dir)
+    profile_name = PROFILE_NAMES.get(record.engine, "profile.json")
+    if not profile_path:
+        if state_dir:
+            profile_path = _join_remote_path(state_dir, profile_name, windows)
+        else:
+            state_dir = "~/.orbit-install"
+            profile_path = "~/.orbit-install/" + profile_name
+    if not state_dir:
+        separator = "\\" if windows else "/"
+        state_dir = (
+            profile_path.rsplit(separator, 1)[0]
+            if separator in profile_path
+            else "~/.orbit-install"
+        )
+    quoted_profile = _quote_remote_arg(profile_path, windows)
+    quoted_state = _quote_remote_arg(state_dir, windows)
+    command = (
+        f"orbit supervise --detach --profile {quoted_profile} --name worker "
+        f"--state-dir {quoted_state} -- work"
+    )
+    fallback = f"orbit work --profile {quoted_profile}"
+    autostart = f"orbit service install --profile {quoted_profile} --role worker"
+    note = "在目标机器执行；命令会以后台守护方式启动 worker，进程退出后自动重启。"
+    if not record.enabled:
+        note += "实例当前已断开/停用，请先在管理页启用后再执行。"
+    return {
+        "installation_id": record.id,
+        "engine": record.engine,
+        "profile": profile_path,
+        "state_dir": state_dir,
+        "command": command,
+        "fallback_command": fallback,
+        "autostart_command": autostart,
+        "profile_path_known": bool(profile_value),
+        "note": note,
+    }
 
 
 async def _skill_name(team: TeamService, owner: str, skill_id: str) -> str | None:
@@ -132,6 +203,12 @@ def install_learning_routes(app: Any, team: TeamService, principal: Any) -> None
                 "~/.trae/skills",
                 "~/.orbit-install/trae-profile.json",
             )
+        elif record.engine == "codex-cli":
+            config_dir, skill_dir, profile = (
+                "~/.codex",
+                "~/.agents/skills",
+                "~/.orbit-install/codex-profile.json",
+            )
         else:
             config_dir, skill_dir, profile = (
                 "~/.claude",
@@ -175,6 +252,11 @@ def install_learning_routes(app: Any, team: TeamService, principal: Any) -> None
             "bindings": [await _binding_payload(team, user.name, item) for item in bindings],
             "deliveries": [await _delivery_payload(team, user.name, item) for item in jobs],
         }
+
+    @router.post("/installations/{installation_id}/worker-command")
+    async def worker_command(installation_id: str, user: user_dep) -> dict[str, Any]:
+        record = await team.learning.store.installation(user.name, installation_id)
+        return _worker_command(record)
 
     @router.delete("/installations/{installation_id}")
     async def delete_installation(installation_id: str, user: user_dep) -> dict[str, Any]:

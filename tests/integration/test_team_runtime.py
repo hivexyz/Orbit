@@ -1069,6 +1069,52 @@ async def test_trae_cli_instance_can_claim_external_task(settings, tmp_path):
         await service.stop()
 
 
+async def test_codex_cli_instance_can_claim_external_task(settings, tmp_path):
+    from orbit.domain.learning import InstallationProbe, InstallationRegistration
+
+    model = TeamModel()
+    service = await make_service(settings, model)
+    try:
+        installation, _, external_agent = await service.provision_installation(
+            "local",
+            InstallationRegistration(
+                name="mac-codex",
+                engine="codex",
+                description="查询本机环境",
+                instructions="使用 Codex CLI 完成检查并报告结果",
+                workdir=str(tmp_path),
+            ),
+        )
+        assert installation.engine == "codex-cli"
+        assert service.execution_backends["codex-cli"].web_tools == ("web_search",)
+        nonce = await service.learning.issue_probe("local", installation.id)
+        connected = await service.learning.complete_probe(
+            installation,
+            InstallationProbe(nonce=nonce["nonce"], engine_version="0.172.0"),
+        )
+        model.employee_id = external_agent.id
+        root = await service.submit(
+            "local", TeamSubmission(text="查询本机 IP", request_id="codex-root")
+        )
+        claim = await claim_external(service, connected)
+        child = await service.store.job("local", claim["job_id"])
+        assert child.executor == "external" and child.installation_id == connected.id
+        request = ExecutionRequest.model_validate(claim["request"])
+        assert request.workdir == str(tmp_path)
+        await service.complete_remote_execution(
+            connected,
+            child.id,
+            RemoteCompletionReport(
+                lease_id=claim["lease_id"],
+                artifact=ResultArtifact(status="completed", summary="10.37.87.251"),
+            ),
+        )
+        finished = await wait_status(service, root.id, {"completed"})
+        assert "10.37.87.251" in (finished.output or "")
+    finally:
+        await service.stop()
+
+
 async def test_parent_wait_for_external_employee_does_not_expire(settings, tmp_path):
     from orbit.domain.learning import InstallationProbe, InstallationRegistration
 

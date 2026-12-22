@@ -224,6 +224,7 @@ class InstallationComponent:
         return {
             "config_dir": str(self.config_dir),
             "skill_dir": str(self.skill_dir),
+            "profile_path": str(self.profile_path),
             "settings_path": str(self.adapter.settings_path(self.config_dir)),
             "state_dir": str(self.state_dir),
             "managed_hook_events": list(self.adapter.hook_events),
@@ -576,6 +577,8 @@ class InstallationComponent:
                 engine_turn_id=engine_turn_id,
                 critical=True,
             )
+            event_kinds = {str(item.get("kind")) for item in self.queue.events_for_run(run_id)}
+            anomaly = self.adapter.session_end_anomaly(event_kinds)
             status: str
             final_reason: str | None
             summary: str
@@ -594,6 +597,12 @@ class InstallationComponent:
                 or exit_code != 0
             ):
                 status, final_reason, summary = "failed", reason, "会话执行失败"
+            elif anomaly:
+                status, final_reason, summary = (
+                    "failed",
+                    "session_ended_without_turn_stop",
+                    anomaly,
+                )
             else:
                 status, final_reason, summary = "completed", reason, "会话正常结束"
             used = self._observed_used_skills(run_id)

@@ -451,7 +451,7 @@ def test_installation_registration_probe_and_unsupported_engine(
         # 未通过兼容性验收的引擎不能登记。
         unsupported = client.post(
             "/v1/personal/installations",
-            json={"name": "inst-x", "engine": "codex", "agent_id": agent["id"]},
+            json={"name": "inst-x", "engine": "gemini-cli", "agent_id": agent["id"]},
         )
         assert unsupported.status_code == 422
         assert unsupported.json()["code"] == "ENGINE_UNSUPPORTED"
@@ -466,6 +466,88 @@ def test_installation_registration_probe_and_unsupported_engine(
         )
         assert cross.status_code == 403
         assert skill["id"]
+
+
+def test_installation_worker_command_generates_supervised_restart_command(
+    v2_settings: Settings,
+):
+    with TestClient(create_app(v2_settings)) as client:
+        created = client.post(
+            "/v1/personal/installations",
+            json={"name": "xy2", "engine": "trae-cli"},
+        )
+        assert created.status_code == 201, created.text
+        data = created.json()
+        installation = data["installation"]
+        auth = {"Authorization": f"Bearer {data['token']}"}
+        nonce = client.get(f"/v1/installations/{installation['id']}/probe", headers=auth).json()[
+            "nonce"
+        ]
+        probe = client.post(
+            f"/v1/installations/{installation['id']}/probe",
+            headers=auth,
+            json={
+                "nonce": nonce,
+                "engine_version": "0.225.0",
+                "capabilities": {},
+                "config_state": {"state_dir": r"C:\Users\Admin\.orbit-install"},
+            },
+        )
+        assert probe.status_code == 200, probe.text
+        response = client.post(f"/v1/personal/installations/{installation['id']}/worker-command")
+        assert response.status_code == 200
+        result = response.json()
+        assert result["profile"] == r"C:\Users\Admin\.orbit-install\trae-profile.json"
+        assert result["state_dir"] == r"C:\Users\Admin\.orbit-install"
+        assert result["command"] == (
+            'orbit supervise --detach --profile "C:\\Users\\Admin\\.orbit-install\\'
+            'trae-profile.json" --name worker --state-dir "C:\\Users\\Admin\\.orbit-install"'
+            " -- work"
+        )
+        assert result["fallback_command"] == (
+            'orbit work --profile "C:\\Users\\Admin\\.orbit-install\\trae-profile.json"'
+        )
+        assert result["autostart_command"] == (
+            'orbit service install --profile "C:\\Users\\Admin\\.orbit-install\\'
+            'trae-profile.json" --role worker'
+        )
+        assert result["profile_path_known"] is False
+
+        posix = client.post(
+            "/v1/personal/installations",
+            json={"name": "mac-codex", "engine": "codex-cli"},
+        )
+        assert posix.status_code == 201, posix.text
+        posix_data = posix.json()
+        posix_installation = posix_data["installation"]
+        posix_auth = {"Authorization": f"Bearer {posix_data['token']}"}
+        posix_nonce = client.get(
+            f"/v1/installations/{posix_installation['id']}/probe", headers=posix_auth
+        ).json()["nonce"]
+        posix_probe = client.post(
+            f"/v1/installations/{posix_installation['id']}/probe",
+            headers=posix_auth,
+            json={
+                "nonce": posix_nonce,
+                "engine_version": "0.172.0",
+                "capabilities": {},
+                "config_state": {
+                    "profile_path": "/Users/me/.orbit-install/codex profile.json",
+                    "state_dir": "/Users/me/.orbit-install",
+                },
+            },
+        )
+        assert posix_probe.status_code == 200, posix_probe.text
+        posix_result = client.post(
+            f"/v1/personal/installations/{posix_installation['id']}/worker-command"
+        ).json()
+        assert posix_result["profile"] == "/Users/me/.orbit-install/codex profile.json"
+        assert posix_result["profile_path_known"] is True
+        assert (
+            "orbit supervise --detach --profile '/Users/me/.orbit-install/codex profile.json'"
+            in posix_result["command"]
+        )
+        assert "--state-dir /Users/me/.orbit-install -- work" in posix_result["command"]
 
 
 def test_trace_identity_not_forgeable_and_sessions_linked(v2_settings: Settings, tmp_path: Path):
@@ -2321,6 +2403,137 @@ def test_trae_cli_instance_trace_and_delivery_flow(v2_settings: Settings, tmp_pa
                 component.close()
 
 
+def test_codex_cli_instance_trace_and_delivery_flow(v2_settings: Settings, tmp_path: Path):
+    with live_server(v2_settings) as base:
+        with httpx.Client(base_url=base, timeout=10) as client:
+            skill_dir = tmp_path / "codex-skill"
+            skill_dir.mkdir()
+            (skill_dir / "SKILL.md").write_text(
+                "---\nname: codex-skill\ndescription: codex 方法\n---\n# 方法\n先读取输入。\n",
+                encoding="utf-8",
+            )
+            skill = client.post("/v1/personal/skills", json={"path": str(skill_dir)}).json()
+            agent = client.get("/v1/personal/inventory").json()["agents"][0]
+            client.put(
+                f"/v1/personal/agents/{agent['id']}",
+                json={
+                    **agent["data"],
+                    "skills": [*agent["data"]["skills"], skill["id"]],
+                    "revision": agent["revision"],
+                },
+            )
+            created = client.post(
+                "/v1/personal/installations",
+                json={"name": "codex-inst", "engine": "codex", "agent_id": agent["id"]},
+            )
+            assert created.status_code == 201, created.text
+            data = created.json()
+            assert data["installation"]["engine"] == "codex-cli"
+            command = data["install_command"]
+            assert "--engine codex-cli" in command
+            assert "--config-dir ~/.codex" in command
+            assert "--skill-dir ~/.agents/skills" in command
+            assert "--profile ~/.orbit-install/codex-profile.json" in command
+            codex_home = tmp_path / ".codex"
+            codex_home.mkdir()
+            component, result = InstallationComponent.install(
+                tmp_path / "state-codex-flow" / "profile.json",
+                server_url=base,
+                installation_id=data["installation"]["id"],
+                token=data["token"],
+                engine="codex",
+                config_dir=codex_home,
+                state_dir=tmp_path / "state-codex-flow",
+                engine_version="0.172.0",
+            )
+            try:
+                assert result["probe"]["verified"] is True
+                capabilities = result["probe"]["response"]["installation"]["capabilities"]
+                assert capabilities["engine"] == "codex-cli"
+                assert capabilities["config_layout"] == {
+                    "hooks": "hooks.json",
+                    "skills": "~/.agents/skills",
+                }
+                hooks_path = codex_home / "hooks.json"
+                assert hooks_path.is_file()
+                merged = json.loads(hooks_path.read_text(encoding="utf-8"))
+                assert "UserPromptSubmit" in merged["hooks"]
+                assert "Stop" in merged["hooks"]
+                assert "SessionEnd" in merged["hooks"]
+                binding = client.post(
+                    f"/v1/personal/installations/{data['installation']['id']}/skills",
+                    json={"skill_id": skill["id"], "update_policy": "follow"},
+                )
+                assert binding.status_code == 201
+                synced = component.sync()
+                assert synced["deliveries"][0]["status"] == "installed"
+                installed_dir = tmp_path / ".agents" / "skills" / "codex-skill"
+                assert (installed_dir / ".orbit-managed.json").is_file()
+                component.handle_hook(
+                    "SessionStart",
+                    {"session_id": "codex-sess", "source": "startup", "cwd": str(tmp_path)},
+                )
+                component.handle_hook(
+                    "UserPromptSubmit",
+                    {"session_id": "codex-sess", "prompt": "Codex 任务目标"},
+                )
+                component.handle_hook(
+                    "PreToolUse",
+                    {
+                        "session_id": "codex-sess",
+                        "turn_id": "turn-1",
+                        "tool_name": "Bash",
+                        "tool_use_id": "codex-call-1",
+                        "tool_input": {"command": "pwd"},
+                    },
+                )
+                component.handle_hook(
+                    "PostToolUse",
+                    {
+                        "session_id": "codex-sess",
+                        "turn_id": "turn-1",
+                        "tool_name": "Bash",
+                        "tool_use_id": "codex-call-1",
+                        "tool_response": {"output": str(tmp_path)},
+                    },
+                )
+                component.handle_hook(
+                    "Stop",
+                    {
+                        "session_id": "codex-sess",
+                        "stop_hook_active": False,
+                        "last_assistant_message": "已完成",
+                    },
+                )
+                component.handle_hook(
+                    "SessionEnd",
+                    {"session_id": "codex-sess", "reason": "other"},
+                )
+                flushed = component.flush()
+                assert flushed["errors"] == []
+                run = wait_for(
+                    lambda: next(
+                        (
+                            item
+                            for item in client.get("/v1/personal/runs").json()["runs"]
+                            if item["goal"] == "Codex 任务目标"
+                        ),
+                        None,
+                    )
+                )
+                detail = client.get(f"/v1/personal/runs/{run['id']}").json()
+                assert detail["status"] == "completed"
+                assert detail["completeness"] == "complete"
+                assert detail["sealed"] is True
+                kinds = [event["kind"] for event in detail["events"]]
+                assert "turn_started" in kinds
+                assert "tool_started" in kinds
+                assert "tool_finished" in kinds
+                assert "turn_stopped" in kinds
+            finally:
+                component.close()
+
+
 def test_delete_installation_cleans_bindings_tokens_and_blocks_active_tasks(
     v2_settings: Settings, tmp_path: Path
 ):
@@ -2420,7 +2633,7 @@ def test_installation_onboarding_creates_agent_and_initial_skills(
 
         disabled = client.post(
             "/v1/personal/installations",
-            json={"name": "不支持的引擎", "engine": "codex"},
+            json={"name": "不支持的引擎", "engine": "gemini-cli"},
         )
         assert disabled.status_code == 422
         assert disabled.json()["code"] == "ENGINE_UNSUPPORTED"

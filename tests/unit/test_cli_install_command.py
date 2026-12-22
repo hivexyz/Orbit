@@ -167,6 +167,47 @@ def test_install_starts_background_worker_and_sync(monkeypatch, capsys, tmp_path
     assert output["sync"]["pid"] == 123
 
 
+def test_service_command_routes_to_service_module(monkeypatch, capsys, tmp_path):
+    import argparse
+    import json
+
+    from orbit.installation import cli as installation_cli
+
+    profile = tmp_path / "profile.json"
+    profile.write_text(
+        json.dumps({"installation_id": "install-cli", "state_dir": str(tmp_path / "state")}),
+        encoding="utf-8",
+    )
+    called = {}
+
+    def fake_install(path, state_dir, roles):
+        called.update(profile=path, state_dir=state_dir, roles=tuple(roles))
+        return {"system": "Linux", "services": [{"role": "worker", "installed": True}]}
+
+    monkeypatch.setattr(installation_cli, "install_services", fake_install)
+    parser = argparse.ArgumentParser()
+    subparsers = parser.add_subparsers(dest="command")
+    installation_cli.add_installation_commands(subparsers)
+    args = parser.parse_args(
+        [
+            "service",
+            "install",
+            "--profile",
+            str(profile),
+            "--role",
+            "worker",
+        ]
+    )
+    assert installation_cli.run_installation_command(args, parser) == 0
+    assert called == {
+        "profile": profile.resolve(),
+        "state_dir": tmp_path / "state",
+        "roles": ("worker",),
+    }
+    output = json.loads(capsys.readouterr().out)
+    assert output["services"][0]["installed"] is True
+
+
 def test_start_background_reuses_live_pid(monkeypatch, tmp_path):
     from orbit.installation import daemon
 
@@ -186,10 +227,160 @@ def test_start_background_reuses_live_pid(monkeypatch, tmp_path):
     first = daemon.start_background(profile, tmp_path, "worker", ["work"])
     second = daemon.start_background(profile, tmp_path, "worker", ["work"])
     assert first["started"] is True and first["pid"] == 4321
+    assert first["supervised"] is True
     assert second["started"] is False and second["already_running"] is True
     assert len(spawned) == 1
     assert (tmp_path / "worker.pid").read_text(encoding="utf-8") == "4321"
-    assert "--profile" in spawned[0][0]
+    command = spawned[0][0]
+    assert "supervise" in command
+    assert command[command.index("--") + 1 :] == ["work"]
+    assert "--profile" in command
+
+
+def test_supervise_command_routes_to_supervisor(monkeypatch, tmp_path):
+    import argparse
+
+    from orbit.installation import cli as installation_cli
+
+    called = {}
+
+    def fake_run(profile, state_dir, name, child_args, *, restart_delay):
+        called.update(
+            profile=profile,
+            state_dir=state_dir,
+            name=name,
+            child_args=list(child_args),
+            restart_delay=restart_delay,
+        )
+        return 0
+
+    monkeypatch.setattr(installation_cli, "run_supervisor", fake_run)
+    parser = argparse.ArgumentParser()
+    subparsers = parser.add_subparsers(dest="command")
+    installation_cli.add_installation_commands(subparsers)
+    args = parser.parse_args(
+        [
+            "supervise",
+            "--profile",
+            str(tmp_path / "profile.json"),
+            "--name",
+            "worker",
+            "--state-dir",
+            str(tmp_path),
+            "--restart-delay",
+            "0.5",
+            "--",
+            "work",
+        ]
+    )
+    assert installation_cli.run_installation_command(args, parser) == 0
+    assert called == {
+        "profile": tmp_path / "profile.json",
+        "state_dir": tmp_path,
+        "name": "worker",
+        "child_args": ["work"],
+        "restart_delay": 0.5,
+    }
+
+
+def test_supervise_detach_starts_background(monkeypatch, capsys, tmp_path):
+    import argparse
+    import json
+
+    from orbit.installation import cli as installation_cli
+
+    called = {}
+
+    def fake_start(profile, state_dir, name, child_args):
+        called.update(
+            profile=profile,
+            state_dir=state_dir,
+            name=name,
+            child_args=list(child_args),
+        )
+        return {"started": True, "supervised": True, "pid": 123}
+
+    monkeypatch.setattr(installation_cli, "start_background", fake_start)
+    parser = argparse.ArgumentParser()
+    subparsers = parser.add_subparsers(dest="command")
+    installation_cli.add_installation_commands(subparsers)
+    args = parser.parse_args(
+        [
+            "supervise",
+            "--detach",
+            "--profile",
+            str(tmp_path / "profile.json"),
+            "--name",
+            "worker",
+            "--state-dir",
+            str(tmp_path),
+            "--",
+            "work",
+        ]
+    )
+    assert installation_cli.run_installation_command(args, parser) == 0
+    assert called == {
+        "profile": (tmp_path / "profile.json").resolve(),
+        "state_dir": tmp_path,
+        "name": "worker",
+        "child_args": ["work"],
+    }
+    output = json.loads(capsys.readouterr().out)
+    assert output["pid"] == 123 and output["supervised"] is True
+
+
+def test_supervisor_restarts_child_with_backoff(monkeypatch, tmp_path):
+    from orbit.installation import daemon
+
+    spawned = []
+    sleeps = []
+
+    class FakeProcess:
+        next_pid = 5000
+
+        def __init__(self):
+            type(self).next_pid += 1
+            self.pid = type(self).next_pid
+            self.returncode = 1
+
+        def poll(self):
+            return self.returncode
+
+        def wait(self):
+            return self.returncode
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+    def fake_popen(command, **kwargs):
+        spawned.append((command, kwargs))
+        return FakeProcess()
+
+    def fake_sleep(stop_event, delay):
+        sleeps.append(delay)
+        if len(sleeps) >= 2:
+            raise KeyboardInterrupt()
+
+    monkeypatch.setattr(daemon.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(daemon, "_sleep_or_stop", fake_sleep)
+    profile = tmp_path / "profile.json"
+    result = daemon.run_supervisor(
+        profile,
+        tmp_path,
+        "worker",
+        ["work"],
+        restart_delay=0.01,
+        max_delay=0.04,
+    )
+    assert result == 0
+    assert len(spawned) == 2
+    assert spawned[0][0][-3:] == ["work", "--profile", str(profile)]
+    assert sleeps == [0.01, 0.02]
+    assert not (tmp_path / "worker.pid").exists()
+    assert not (tmp_path / "worker.child.pid").exists()
 
 
 def test_legacy_orbit_install_module_remains_available():

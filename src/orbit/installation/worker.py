@@ -8,6 +8,7 @@ from typing import Any, cast
 
 from orbit.application.external_executor import (
     ClaudeCodeExecutor,
+    CodexExecutor,
     ExecutionCancelled,
     TraeCliExecutor,
 )
@@ -24,6 +25,8 @@ def default_executor(engine: str) -> ExecutionBackend | None:
         return cast(ExecutionBackend, ClaudeCodeExecutor())
     if engine == "trae-cli":
         return cast(ExecutionBackend, TraeCliExecutor())
+    if engine == "codex-cli":
+        return cast(ExecutionBackend, CodexExecutor())
     return None
 
 

@@ -184,7 +184,7 @@ def test_adapter_capabilities_and_unsupported_engine():
     assert capabilities["observable"]["tool_calls"] is True
     assert adapter_for("claude-code").engine == "claude-code"
     with pytest.raises(ValueError):
-        adapter_for("codex")
+        adapter_for("unknown-engine")
 
 
 def test_component_install_and_remove_preserve_user_hooks(tmp_path: Path):
@@ -402,6 +402,100 @@ def test_trae_cli_component_install_preserves_user_hooks(tmp_path: Path):
         component.close()
 
 
+def test_codex_cli_adapter_paths_capabilities_and_aliases(tmp_path: Path):
+    from orbit.installation.adapters import CodexAdapter
+
+    for alias in ("codex", "codex-cli", "CODEX"):
+        adapter = adapter_for(alias)
+        assert isinstance(adapter, CodexAdapter)
+        assert adapter.engine == "codex-cli"
+    adapter = adapter_for("codex")
+    capabilities = adapter.capabilities("0.172.0")
+    assert capabilities["engine"] == "codex-cli"
+    assert capabilities["compatibility"] == "supported"
+    assert capabilities["events"] == [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "Stop",
+        "Interrupt",
+        "SessionEnd",
+    ]
+    assert capabilities["config_layout"] == {
+        "hooks": "hooks.json",
+        "skills": "~/.agents/skills",
+    }
+    assert capabilities["isolation"]["files"] is False
+    assert capabilities["features"]["parallel_session_skill_isolation"] is False
+    assert capabilities["observable"]["skill_load"] == "unknown"
+    shared = tmp_path / ".codex"
+    assert adapter.settings_path(shared) == shared / "hooks.json"
+    assert adapter.skill_dir(shared) == tmp_path / ".agents" / "skills"
+    override = tmp_path / "custom-skills"
+    assert adapter.skill_dir(shared, str(override)) == override
+    assert adapter.permission_hint("apply_patch") == "writable"
+    assert adapter.call_id({"tool_use_id": "codex-call-1"}) == "codex-call-1"
+    assert adapter.session_end_anomaly({"turn_started"}) is not None
+    assert adapter.session_end_anomaly({"turn_started", "turn_stopped"}) is None
+    assert adapter.session_end_anomaly(set()) is None
+
+
+def test_codex_cli_component_install_preserves_user_hooks(tmp_path: Path):
+    codex_home = tmp_path / ".codex"
+    codex_home.mkdir()
+    hooks_path = codex_home / "hooks.json"
+    original = {
+        "description": "用户 Hook",
+        "hooks": {
+            "Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "echo user"}]}]
+        },
+    }
+    hooks_path.write_text(json.dumps(original), encoding="utf-8")
+    profile_path = tmp_path / "state-codex" / "profile.json"
+    component, result = InstallationComponent.install(
+        profile_path,
+        server_url="http://127.0.0.1:1",
+        installation_id="install-codex",
+        token="t" * 40,
+        engine="codex",
+        config_dir=codex_home,
+        state_dir=tmp_path / "state-codex",
+        engine_version="0.172.0",
+    )
+    try:
+        assert component.engine == "codex-cli"
+        assert component.skill_dir == tmp_path / ".agents" / "skills"
+        assert result["hooks"]["settings_path"] == str(hooks_path)
+        assert result["hooks"]["changed"] is True
+        assert result["probe"]["verified"] is False
+        merged = json.loads(hooks_path.read_text(encoding="utf-8"))
+        assert merged["description"] == "用户 Hook"
+        assert len(merged["hooks"]["Stop"]) == 2
+        assert any("echo user" in json.dumps(item) for item in merged["hooks"]["Stop"])
+        assert "UserPromptSubmit" in merged["hooks"]
+        assert "SessionEnd" in merged["hooks"]
+        repeated, repeat_result = InstallationComponent.install(
+            profile_path,
+            server_url="http://127.0.0.1:1",
+            installation_id="install-codex",
+            token="t" * 40,
+            engine="codex",
+            config_dir=codex_home,
+            state_dir=tmp_path / "state-codex",
+            engine_version="0.172.0",
+        )
+        try:
+            assert repeat_result["hooks"]["changed"] is False
+        finally:
+            repeated.close()
+        assert component.capabilities()["engine"] == "codex-cli"
+        assert component.remove_hooks()["changed"] is True
+        assert json.loads(hooks_path.read_text(encoding="utf-8")) == original
+    finally:
+        component.close()
+
+
 def test_trae_idle_notification_and_prompt_input_exit_complete_trace(tmp_path: Path):
     shared = tmp_path / ".trae"
     state_dir = tmp_path / "state-trae-idle"
@@ -439,5 +533,42 @@ def test_trae_idle_notification_and_prompt_input_exit_complete_trace(tmp_path: P
         assert finished is not None and finished["status"] == "completed"
         receipts = component.queue.pending_receipts()
         assert receipts and receipts[0]["payload"]["status"] == "completed"
+    finally:
+        component.close()
+
+
+def test_codex_session_end_without_stop_marks_failed(tmp_path: Path):
+    codex_home = tmp_path / ".codex"
+    state_dir = tmp_path / "state-codex-no-stop"
+    component, _ = InstallationComponent.install(
+        state_dir / "profile.json",
+        server_url="http://127.0.0.1:1",
+        installation_id="install-codex-no-stop",
+        token="t" * 40,
+        engine="codex-cli",
+        config_dir=codex_home,
+        state_dir=state_dir,
+        engine_version="0.172.0",
+    )
+    try:
+        component.handle_hook(
+            "SessionStart",
+            {"session_id": "codex-failed", "source": "startup", "cwd": str(tmp_path)},
+        )
+        component.handle_hook(
+            "UserPromptSubmit",
+            {"session_id": "codex-failed", "prompt": "执行任务"},
+        )
+        # 实测 Codex 在 turn.failed 时只发 SessionEnd，不触发 Stop。
+        component.handle_hook(
+            "SessionEnd",
+            {"session_id": "codex-failed", "reason": "other"},
+        )
+        finished = component.queue.latest_run_for_session("codex-failed")
+        assert finished is not None and finished["status"] == "failed"
+        receipts = component.queue.pending_receipts()
+        assert receipts
+        assert receipts[0]["payload"]["status"] == "failed"
+        assert receipts[0]["payload"]["reason"] == "session_ended_without_turn_stop"
     finally:
         component.close()

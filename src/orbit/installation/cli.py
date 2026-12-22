@@ -8,7 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from orbit.installation.component import InstallationComponent
-from orbit.installation.daemon import start_background
+from orbit.installation.daemon import run_supervisor, start_background
+from orbit.installation.service import (
+    install_services,
+    resolve_roles,
+    service_status,
+    uninstall_services,
+)
 
 
 def _log_error(profile_path: Path, message: str) -> None:
@@ -27,7 +33,7 @@ def _print(value: Any) -> None:
 
 
 INSTALLATION_COMMANDS = frozenset(
-    {"install", "hook", "sync", "work", "status", "import-skill", "remove"}
+    {"install", "hook", "sync", "work", "supervise", "service", "status", "import-skill", "remove"}
 )
 
 
@@ -40,7 +46,7 @@ def add_installation_commands(subparsers: Any) -> None:
     install.add_argument(
         "--engine",
         default="claude-code",
-        help="执行引擎：claude-code 或 trae-cli（兼容 traex/traecli）",
+        help="执行引擎：claude-code、trae-cli（兼容 traex/traecli）或 codex-cli（兼容 codex）",
     )
     install.add_argument("--config-dir", required=True)
     install.add_argument("--skill-dir")
@@ -72,6 +78,30 @@ def add_installation_commands(subparsers: Any) -> None:
     work.add_argument("--interval", type=float, default=1.5)
     work.add_argument("--once", action="store_true")
 
+    supervise = subparsers.add_parser("supervise", help="守护一个常驻子命令，异常退出后自动重启")
+    supervise.add_argument("--profile", required=True)
+    supervise.add_argument("--name", required=True, help="进程名，用于 PID 与日志文件")
+    supervise.add_argument("--state-dir", required=True)
+    supervise.add_argument("--restart-delay", type=float, default=1.0)
+    supervise.add_argument(
+        "--detach",
+        action="store_true",
+        help="转入后台运行并立即返回；默认在前台运行",
+    )
+    supervise.add_argument("child_command", nargs=argparse.REMAINDER)
+
+    service = subparsers.add_parser("service", help="注册跟随系统登录/启动的自启动服务")
+    service_commands = service.add_subparsers(dest="service_command", required=True)
+    for name, help_text in (
+        ("install", "注册自启动服务"),
+        ("uninstall", "取消自启动服务"),
+        ("status", "查看自启动服务状态"),
+    ):
+        item = service_commands.add_parser(name, help=help_text)
+        item.add_argument("--profile", required=True)
+        item.add_argument("--state-dir")
+        item.add_argument("--role", choices=["all", "worker", "sync"], default="all")
+
     status = subparsers.add_parser("status", help="查看接入组件状态")
     status.add_argument("--profile", required=True)
 
@@ -83,7 +113,58 @@ def add_installation_commands(subparsers: Any) -> None:
     remove.add_argument("--profile", required=True)
 
 
+def _profile_state_dir(profile: Path, explicit: str | None) -> Path:
+    if explicit:
+        return Path(explicit).expanduser()
+    try:
+        data = json.loads(profile.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            value = data.get("state_dir")
+            if isinstance(value, str) and value.strip():
+                return Path(value).expanduser()
+    except (OSError, ValueError):
+        pass
+    return profile.parent
+
+
 def run_installation_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    if args.command == "service":
+        profile = Path(args.profile).expanduser().resolve()
+        state_dir = _profile_state_dir(profile, args.state_dir)
+        try:
+            roles = resolve_roles(args.role)
+            if args.service_command == "install":
+                result = install_services(profile, state_dir, roles)
+            elif args.service_command == "uninstall":
+                result = uninstall_services(profile, state_dir, roles)
+            else:
+                result = service_status(profile, state_dir, roles)
+        except (OSError, RuntimeError, ValueError) as exc:
+            parser.exit(2, f"服务操作失败：{exc}\n")
+        _print(result)
+        return 0
+    if args.command == "supervise":
+        child_command = list(args.child_command)
+        if child_command and child_command[0] == "--":
+            child_command = child_command[1:]
+        if not child_command:
+            parser.error("supervise 需要提供子命令，例如：orbit supervise ... -- work")
+        profile = Path(args.profile).expanduser().resolve()
+        state_dir = Path(args.state_dir).expanduser()
+        if args.detach:
+            try:
+                result = start_background(profile, state_dir, args.name, child_command)
+            except OSError as exc:
+                parser.exit(2, f"启动守护进程失败：{exc}\n")
+            _print(result)
+            return 0
+        return run_supervisor(
+            profile,
+            state_dir,
+            args.name,
+            child_command,
+            restart_delay=args.restart_delay,
+        )
     if args.command == "install":
         try:
             component, result = InstallationComponent.install(
