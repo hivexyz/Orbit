@@ -288,6 +288,9 @@ class LearningService:
             await self._catch_up_installation(owner, installation_id)
         return saved
 
+    async def delete_installation(self, owner: str, installation_id: str) -> AgentInstallation:
+        return await self.store.delete_installation(owner, installation_id)
+
     async def _catch_up_installation(self, owner: str, installation_id: str) -> None:
         bindings = await self.store.bindings(owner, installation_id=installation_id)
         all_jobs = await self.store.delivery_jobs(owner, installation_id=installation_id)

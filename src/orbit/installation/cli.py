@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from orbit.installation.component import InstallationComponent
+from orbit.installation.daemon import start_background
 
 
 def _log_error(profile_path: Path, message: str) -> None:
@@ -45,6 +46,16 @@ def add_installation_commands(subparsers: Any) -> None:
     install.add_argument("--skill-dir")
     install.add_argument("--state-dir", required=True)
     install.add_argument("--engine-version")
+    install.add_argument(
+        "--start-worker",
+        action="store_true",
+        help="安装成功后后台启动 orbit work",
+    )
+    install.add_argument(
+        "--start-sync",
+        action="store_true",
+        help="安装成功后后台启动 orbit sync --watch",
+    )
 
     hook = subparsers.add_parser("hook", help="引擎 Hook 回调入口")
     hook.add_argument("--profile", required=True)
@@ -88,10 +99,29 @@ def run_installation_command(args: argparse.Namespace, parser: argparse.Argument
             )
         except (ValueError, OSError) as exc:
             parser.exit(2, f"接入配置失败：{exc}\n")
-        try:
-            _print(result)
-        finally:
-            component.close()
+        component.close()
+        if args.start_worker or args.start_sync:
+            if not result.get("probe", {}).get("verified"):
+                result["background"] = {
+                    "started": False,
+                    "error": "连通性检查未通过，未启动后台进程",
+                }
+            else:
+                profile = Path(args.profile).expanduser().resolve()
+                state_dir = Path(args.state_dir).expanduser()
+                if args.start_worker:
+                    try:
+                        result["worker"] = start_background(profile, state_dir, "worker", ["work"])
+                    except OSError as exc:
+                        result["worker"] = {"started": False, "error": str(exc)}
+                if args.start_sync:
+                    try:
+                        result["sync"] = start_background(
+                            profile, state_dir, "sync", ["sync", "--watch"]
+                        )
+                    except OSError as exc:
+                        result["sync"] = {"started": False, "error": str(exc)}
+        _print(result)
         return 0
     if args.command == "hook":
         profile_path = Path(args.profile).expanduser()
@@ -100,6 +130,9 @@ def run_installation_command(args: argparse.Namespace, parser: argparse.Argument
             payload = json.loads(raw) if raw.strip() else {}
             component = InstallationComponent.from_profile(profile_path)
             try:
+                if args.orbit_managed != component.installation_id:
+                    # 旧实例残留 Hook 指向了已被新实例覆盖的 profile，直接忽略避免重复上报。
+                    return 0
                 result = component.handle_hook(args.event, payload)
                 if result.get("critical"):
                     try:

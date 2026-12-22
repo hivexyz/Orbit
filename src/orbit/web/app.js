@@ -75,6 +75,23 @@ async function api(path, options = {}) {
   }
   return value;
 }
+async function upload(path, formData) {
+  const response = await fetch(`/v1/personal${path}`, {
+    method: "POST", headers: headers(), body: formData,
+  });
+  if (response.status === 401) {
+    if (!$("#auth-dialog").open) $("#auth-dialog").showModal();
+    throw new Error("请先连接管理账号");
+  }
+  const value = await response.json();
+  if (!response.ok) {
+    const detail = Array.isArray(value.detail)
+      ? value.detail.map(item => `${item.loc?.slice(1).join(".") || "配置"}：${item.msg}`).join("；")
+      : value.detail || "上传未完成，请重试";
+    throw new Error(detail);
+  }
+  return value;
+}
 const send = (path, body, method = "POST") => api(path, { method, body: JSON.stringify(body) });
 const section = () => location.pathname.startsWith("/manage/") ? location.pathname.split("/")[2] : "workbench";
 const isV2 = () => v2Sections.includes(section());
@@ -187,7 +204,7 @@ function employeeForm(asset) {
   </form>`;
 }
 function skillForm(asset) {
-  if (!asset) return `<form id="skill-import-form"><label>本机 Skill 目录<input type="text" name="path" required placeholder="/path/to/my-skill"></label><p class="field-help">目录内应包含 SKILL.md。注册会保留独立副本，不运行脚本。</p><button class="primary" type="submit">注册 Skill</button></form>`;
+  if (!asset) return `<form id="skill-upload-form"><label>Skill 文件夹<input type="file" name="files" webkitdirectory multiple></label><p class="field-help">选择包含 SKILL.md 的文件夹，脚本、参考资料和模板会一起上传；最多 128 个文件、总计 4 MiB。注册会保存独立版本，不运行脚本。如果浏览器不支持文件夹选择，可多选文件夹内的全部文件。</p><button class="primary" type="submit">上传并注册 Skill</button></form>`;
   return `<form id="skill-form"><p class="muted">${esc(asset.data.description)}</p><label>SKILL.md<textarea class="code-editor" name="content" spellcheck="false" required>${esc(asset.data.content)}</textarea></label>
     <p class="field-help">包含 name、description 的 frontmatter 和正文。保存时校验格式，并生成新版本。</p>
     <details><summary>来源与附带资源</summary><p>${esc(asset.data.source)}</p><pre>${esc(asset.data.resources.join("\n") || "没有附带资源")}</pre></details>
@@ -266,7 +283,7 @@ function installationCard(item) {
     <div class="editor-head"><div><h2>${esc(item.name)} ${badge(item.connection_state)}</h2>
       <small>${esc(item.engine)} ${esc(item.engine_version || "版本未知")} · 绑定 <a href="/manage/agents?edit=${encodeURIComponent(item.agent_id)}" data-nav>${esc(agent?.data.name || item.agent_id)}</a> · ${esc(item.token_prefix || "")}…</small>
       <small>角色职责：${esc(agent?.data.description || "未填写（个人助理无法据此选择）")} · 工作目录：${esc(item.workdir || "使用 Orbit 服务启动目录")}</small></div>
-      <button data-action="installation-toggle" data-id="${esc(item.id)}" data-enabled="${item.enabled ? "false" : "true"}">${item.enabled ? "断开" : "启用"}</button></div>
+      <div class="toolbar tight"><button data-action="installation-toggle" data-id="${esc(item.id)}" data-enabled="${item.enabled ? "false" : "true"}">${item.enabled ? "断开" : "启用"}</button><button class="danger" data-action="delete-installation" data-id="${esc(item.id)}">删除</button></div></div>
     <div class="v2-facts">
       <div><strong>连通性</strong>${connectivity.verified ? `<span class="status completed">已验证</span><small>${esc(connectivity.checked_at || "")}</small>` : `<span class="status waiting">未验证</span>`}</div>
       <div><strong>可采集事件</strong>${(caps.events || []).map(e => `<code>${esc(e)}</code>`).join(" ") || `<small>未知</small>`}</div>
@@ -504,9 +521,10 @@ async function refresh({ inventory = false, learning = false } = {}) {
     }
   }
   const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName || "") && isV2();
+  const hasSelectedFile = [...document.querySelectorAll('input[type="file"]')].some(input => input.files?.length);
   if (section() === "workbench") {
     if (tasksChanged || inventoryChanged) render();
-  } else if (!state.dirty && !typing && (inventoryChanged || tasksChanged || learningChanged)) {
+  } else if (!state.dirty && !typing && !hasSelectedFile && (inventoryChanged || tasksChanged || learningChanged)) {
     render();
   }
 }
@@ -515,6 +533,7 @@ async function saved(asset, message) {
   state.creating = false;
   state.dirty = false;
   await refresh({ inventory: true, learning: isV2() });
+  render();
   notice(message);
 }
 async function showTask(id) {
@@ -635,6 +654,12 @@ document.addEventListener("click", async event => {
     } else if (action === "installation-toggle") {
       await send(`/installations/${id}/enabled`, { enabled: button.dataset.enabled === "true" }, "PUT");
       await refresh({ inventory: true, learning: true }); render(); notice("接入实例状态已更新");
+    } else if (action === "delete-installation") {
+      const installation = state.installations.find(item => item.id === id);
+      if (!installation) return;
+      if (!confirm(`确定删除接入实例「${installation.name}」吗？\n\n删除后实例 Token 和 Skill 安装关系会失效，目标机器需要重新接入；历史任务和 Trace 保留。`)) return;
+      await api(`/installations/${id}`, { method: "DELETE" });
+      await refresh({ inventory: true, learning: true }); render(); notice("接入实例已删除");
     } else if (action === "delete-binding") {
       const installation = state.installations.find(item => item.id === button.dataset.installation);
       const agent = state.inventory.agents.find(item => item.id === installation?.agent_id);
@@ -779,8 +804,32 @@ document.addEventListener("submit", async event => {
       };
       if (asset) payload.limits = asset.data.limits;
       await saved(await send(asset ? `/agents/${asset.id}` : "/agents", payload, asset ? "PUT" : "POST"), "Agent 配置已保存");
-    } else if (form.id === "skill-import-form") {
-      await saved(await send("/skills", { path: data.get("path") }), "Skill 已注册，可在 Agent 配置中绑定");
+    } else if (form.id === "skill-upload-form") {
+      const input = form.querySelector('input[type="file"]');
+      const files = Array.from(input?.files || []).map(file => ({
+        file, relative: (file.webkitRelativePath || file.name).replace(/\\/g, "/"),
+      })).filter(({ relative }) => {
+        const parts = relative.split("/");
+        return !parts.some(part => [".git", "node_modules", "__pycache__", "__MACOSX"].includes(part))
+          && !relative.endsWith("/.DS_Store") && relative !== ".DS_Store";
+      });
+      if (!files.length) { notice("请选择包含 SKILL.md 的 Skill 文件夹", true); return; }
+      const stripRoot = files.every(({ relative }) => relative.includes("/"))
+        && new Set(files.map(({ relative }) => relative.split("/")[0])).size === 1;
+      const normalized = files.map(({ relative }) => stripRoot ? relative.split("/").slice(1).join("/") : relative);
+      if (!normalized.includes("SKILL.md")) {
+        notice("所选文件夹根目录必须包含 SKILL.md", true);
+        return;
+      }
+      if (files.length > 128 || files.reduce((sum, { file }) => sum + file.size, 0) > 4 * 1024 * 1024) {
+        notice("Skill 文件夹最多 128 个文件且不超过 4 MiB", true);
+        return;
+      }
+      const formData = new FormData();
+      for (const { file, relative } of files) formData.append("files", file, relative);
+      const submit = form.querySelector('button[type="submit"]');
+      if (submit) submit.textContent = "正在上传…";
+      await saved(await upload("/skills/upload", formData), "Skill 已上传并注册，可在 Agent 配置中绑定");
     } else if (form.id === "skill-form") {
       await saved(await send(`/skills/${asset.id}`, { revision: asset.revision, content: data.get("content") }, "PUT"), "Skill 校验通过，新版本已保存");
     } else if (form.id === "mcp-form") {

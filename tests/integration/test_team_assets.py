@@ -264,6 +264,27 @@ async def test_delete_agent_blocks_active_jobs_and_cleans_delegates_and_installa
     assert any(event.kind == "agent_deleted" and event.subject_id == worker.id for event in events)
 
 
+async def test_uploaded_skill_folder_accepts_nested_resources(team):
+    store, assets = team
+    content = "---\nname: upload-skill\ndescription: 上传方法\n---\n正文\n"
+    record = await assets.register_skill_files(
+        "alice",
+        [
+            ("my-folder/SKILL.md", content.encode()),
+            ("my-folder/scripts/run.py", b"print('ok')\n"),
+        ],
+    )
+    assert record.data["name"] == "upload-skill"
+    assert record.data["source"] == "upload:upload-skill"
+    assert record.data["resources"] == ["scripts/run.py"]
+    assert (Path(record.data["directory"]) / "scripts/run.py").read_text(encoding="utf-8") == (
+        "print('ok')\n"
+    )
+    with pytest.raises(TeamError) as denied:
+        await assets.register_skill_files("alice", [("../evil/SKILL.md", content.encode())])
+    assert denied.value.code == "SKILL_PATH_DENIED"
+
+
 async def test_configuration_survives_restart(settings):
     first = TaskStore(settings.runtime, Redactor())
     await first.open()

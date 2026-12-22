@@ -149,6 +149,8 @@ def install_learning_routes(app: Any, team: TeamService, principal: Any) -> None
                 f"--skill-dir {skill_dir}",
                 "--state-dir ~/.orbit-install",
                 f"--profile {profile}",
+                "--start-worker",
+                "--start-sync",
             ]
         )
         return {
@@ -173,6 +175,12 @@ def install_learning_routes(app: Any, team: TeamService, principal: Any) -> None
             "bindings": [await _binding_payload(team, user.name, item) for item in bindings],
             "deliveries": [await _delivery_payload(team, user.name, item) for item in jobs],
         }
+
+    @router.delete("/installations/{installation_id}")
+    async def delete_installation(installation_id: str, user: user_dep) -> dict[str, Any]:
+        record = await team.learning.delete_installation(user.name, installation_id)
+        await team.changed(user.name)
+        return {"deleted": True, "id": record.id, "name": record.name}
 
     @router.put("/installations/{installation_id}/enabled")
     async def toggle_installation(

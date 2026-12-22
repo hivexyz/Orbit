@@ -550,8 +550,24 @@ class InstallationComponent:
                 self.queue.update_run(run_id, status="active", waiting_for=None)
             return {"run_id": run_id, "event_id": event["event_id"], "critical": True}
         if event_name == "SessionEnd":
-            waiting = self.adapter.waiting_for("SessionEnd", payload) or run.get("waiting_for")
             reason = str(payload.get("reason") or payload.get("exit_reason") or "") or None
+            exit_code = payload.get("exit_code")
+            try:
+                exit_code = int(exit_code) if exit_code is not None else 0
+            except (TypeError, ValueError):
+                exit_code = 0
+            waiting = self.adapter.waiting_for("SessionEnd", payload) or run.get("waiting_for")
+            # 非交互 exec 正常退出时，之前的 idle 通知会残留 waiting_for=input；
+            # prompt_input_exit + exit 0 且无错误时属于正常完成，不能判为等待用户输入。
+            if (
+                waiting == "input"
+                and reason == "prompt_input_exit"
+                and exit_code == 0
+                and not payload.get("error")
+                and not payload.get("failed")
+                and not payload.get("cancelled")
+            ):
+                waiting = None
             event = self.queue.append_event(
                 run_id,
                 "session_ended",
@@ -560,11 +576,6 @@ class InstallationComponent:
                 engine_turn_id=engine_turn_id,
                 critical=True,
             )
-            exit_code = payload.get("exit_code")
-            try:
-                exit_code = int(exit_code) if exit_code is not None else 0
-            except (TypeError, ValueError):
-                exit_code = 0
             status: str
             final_reason: str | None
             summary: str

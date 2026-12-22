@@ -225,6 +225,49 @@ class LearningStore:
                 AgentInstallation.model_validate_json(row[0]) for row in await cursor.fetchall()
             ]
 
+    async def delete_installation(self, owner: str, installation_id: str) -> AgentInstallation:
+        """删除接入实例及凭据、安装关系；保留历史 trace。"""
+        async with self.ledger.transaction() as db:
+            installation = await self._load_installation(db, owner, installation_id)
+            cursor = await db.execute(
+                "SELECT COUNT(*) FROM team_jobs WHERE owner=? "
+                "AND json_extract(payload,'$.executor')='external' "
+                "AND json_extract(payload,'$.installation_id')=? "
+                "AND json_extract(payload,'$.status') NOT IN ('completed','failed','cancelled')",
+                (owner, installation_id),
+            )
+            active = await cursor.fetchone()
+            if active is not None and active[0]:
+                raise TeamError(
+                    "INSTALLATION_BUSY", "该接入实例仍有进行中的任务，请先取消或等待完成", 409
+                )
+            for table in (
+                "installation_tokens",
+                "installation_probes",
+                "skill_bindings",
+                "delivery_jobs",
+            ):
+                await db.execute(
+                    f"DELETE FROM {table} WHERE owner=? AND installation_id=?",
+                    (owner, installation_id),
+                )
+            await db.execute(
+                "DELETE FROM agent_installations WHERE owner=? AND id=?",
+                (owner, installation_id),
+            )
+            await self._team_event(
+                db,
+                owner,
+                "installation_deleted",
+                installation_id,
+                {
+                    "name": installation.name,
+                    "engine": installation.engine,
+                    "agent_id": installation.agent_id,
+                },
+            )
+            return installation
+
     async def installation_by_token(self, token_hash: str) -> AgentInstallation | None:
         async with self.ledger.transaction() as db:
             cursor = await db.execute(

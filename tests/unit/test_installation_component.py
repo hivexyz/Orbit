@@ -329,6 +329,23 @@ def test_trae_cli_adapter_paths_capabilities_and_aliases(tmp_path: Path):
     cli_dir = shared / "cli"
     assert adapter.settings_path(cli_dir) == cli_dir / "hooks.json"
     assert adapter.skill_dir(cli_dir) == shared / "skills"
+    assert (
+        adapter.waiting_for(
+            "Notification",
+            {
+                "notification_type": "idle",
+                "message": "Agent is idle and waiting for user input",
+            },
+        )
+        is None
+    )
+    assert (
+        adapter.waiting_for(
+            "Notification", {"notification_type": "permission", "message": "需要授权"}
+        )
+        == "permission"
+    )
+    assert adapter.waiting_for("Notification", {"waiting_for": "input"}) == "input"
 
 
 def test_trae_cli_component_install_preserves_user_hooks(tmp_path: Path):
@@ -381,5 +398,46 @@ def test_trae_cli_component_install_preserves_user_hooks(tmp_path: Path):
         assert component.capabilities()["engine"] == "trae-cli"
         assert component.remove_hooks()["changed"] is True
         assert json.loads(hooks_path.read_text(encoding="utf-8")) == original
+    finally:
+        component.close()
+
+
+def test_trae_idle_notification_and_prompt_input_exit_complete_trace(tmp_path: Path):
+    shared = tmp_path / ".trae"
+    state_dir = tmp_path / "state-trae-idle"
+    component, _ = InstallationComponent.install(
+        state_dir / "profile.json",
+        server_url="http://127.0.0.1:1",
+        installation_id="install-trae-idle",
+        token="t" * 40,
+        engine="trae-cli",
+        config_dir=shared,
+        state_dir=state_dir,
+        engine_version="0.225.0",
+    )
+    try:
+        component.handle_hook("SessionStart", {"session_id": "sess-idle", "source": "startup"})
+        component.handle_hook("UserPromptSubmit", {"session_id": "sess-idle", "prompt": "调研"})
+        component.handle_hook(
+            "Notification",
+            {
+                "session_id": "sess-idle",
+                "notification_type": "idle",
+                "message": "Agent is idle and waiting for user input",
+            },
+        )
+        run = component.queue.latest_run_for_session("sess-idle")
+        assert run is not None and run["status"] == "active" and run["waiting_for"] is None
+        component.handle_hook(
+            "Stop", {"session_id": "sess-idle", "last_assistant_message": "最终结果"}
+        )
+        component.handle_hook(
+            "SessionEnd",
+            {"session_id": "sess-idle", "reason": "prompt_input_exit", "exit_code": 0},
+        )
+        finished = component.queue.latest_run_for_session("sess-idle")
+        assert finished is not None and finished["status"] == "completed"
+        receipts = component.queue.pending_receipts()
+        assert receipts and receipts[0]["payload"]["status"] == "completed"
     finally:
         component.close()

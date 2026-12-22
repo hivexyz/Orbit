@@ -43,7 +43,7 @@ uv run orbit --config config/ferry.yaml serve --host 127.0.0.1 --port 8000
 
 ### Skill
 
-在方法库填入包含 `SKILL.md` 的本机目录并注册。注册会验证目录并保存独立版本，不执行脚本，也不修改源目录。可在页面编辑正文、校验保存、启用或停用。
+在方法库点击“新增”，直接选择包含 `SKILL.md` 的本地 Skill 文件夹上传；文件夹内的 `scripts/`、`references/`、`assets/` 等资源会一起保存为独立版本，不执行脚本。上传限制为最多 128 个文件、总计 4 MiB，注册时会校验目录结构和 frontmatter。也可以继续通过 API 传入服务器本机目录路径。注册后可在页面编辑正文、校验保存、启用或停用。
 
 随后在 Agent 配置页勾选需要的 Skill。带脚本的 Skill 仍需宿主已有的受控工具绑定；仅勾选 Skill 不授予脚本或工具执行权限。
 
@@ -144,7 +144,9 @@ orbit install \
   --config-dir ~/.claude \
   --skill-dir ~/.claude/skills \
   --state-dir ~/.orbit-install \
-  --engine-version <Claude Code 版本>
+  --engine-version <Claude Code 版本> \
+  --start-worker \
+  --start-sync
 
 # TRAE CLI / traex
 orbit install \
@@ -156,10 +158,12 @@ orbit install \
   --config-dir ~/.trae \
   --skill-dir ~/.trae/skills \
   --state-dir ~/.orbit-install \
-  --engine-version <TRAE CLI 版本>
+  --engine-version <TRAE CLI 版本> \
+  --start-worker \
+  --start-sync
 ```
 
-安装会合并引擎的 Orbit 自有 Hook 条目（Claude Code 为 `~/.claude/settings.json`，TRAE CLI 为 `~/.trae/cli/hooks.json`），改动前备份原配置到状态目录，保留用户已有配置；重复执行不会产生重复 Hook。随后组件执行无业务副作用的连通性检查，未验证前页面不会显示已连接。
+安装会合并引擎的 Orbit 自有 Hook 条目（Claude Code 为 `~/.claude/settings.json`，TRAE CLI 为 `~/.trae/cli/hooks.json`），改动前备份原配置到状态目录，保留用户已有配置；重复执行不会产生重复 Hook。随后组件执行无业务副作用的连通性检查，未验证前页面不会显示已连接。`--start-worker` 会在探活通过后后台启动 `orbit work`，`--start-sync` 会同时启动 `orbit sync --watch`；PID 和日志保存在 `--state-dir` 下（`worker.pid`、`worker.log`、`sync.pid`、`sync.log`），重复执行不会重复启动存活进程。
 
 组件常用命令：
 
@@ -171,7 +175,7 @@ orbit import-skill --profile ~/.orbit-install/profile.json --path /path/to/my-sk
 orbit remove --profile ~/.orbit-install/profile.json
 ```
 
-`remove` 只移除 Orbit 自有 Hook 条目并保留用户配置。Hook 在断网时先把事件落本地队列，关键事件会立即尝试发送；同步进程负责批量重传、拉取受管 Skill 与回报安装/使用状态。`orbit work` 是远端任务 worker：它用本实例凭据向 Orbit 领取任务，在**当前机器**运行本机 Claude Code，并把进度、结果和引擎会话 ID 回传；服务进程不会在服务器上启动 Claude Code。worker 与 `sync --watch` 是两个常驻进程，需要分别托管。
+`remove` 只移除 Orbit 自有 Hook 条目并保留用户配置。Hook 在断网时先把事件落本地队列，关键事件会立即尝试发送；同步进程负责批量重传、拉取受管 Skill 与回报安装/使用状态。`orbit work` 是远端任务 worker：它用本实例凭据向 Orbit 领取任务，在**当前机器**运行对应执行引擎（Claude Code 或 TRAE CLI），并把进度、结果和引擎会话 ID 回传；服务进程不会在服务器上启动外部引擎。worker 与 `sync --watch` 是两个常驻进程，需要分别托管。
 
 `orbit-install` 仍作为兼容别名保留，旧命令和已经写入的 Hook 不受影响。旧的接入命令与新命令等价，例如 `orbit-install status ...` 等同于 `orbit status ...`。
 

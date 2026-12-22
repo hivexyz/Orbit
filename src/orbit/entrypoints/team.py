@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field
@@ -91,6 +91,30 @@ def install_team_routes(
             raise TeamError(
                 "SKILL_INVALID", "Skill 目录不可读取或格式无效，请检查 SKILL.md"
             ) from exc
+        await team.changed(user.name)
+        return record.model_dump(exclude={"owner"})
+
+    @router.post("/skills/upload", status_code=201)
+    async def upload_skill(user: user_dep, files: Annotated[list[UploadFile], File(...)]) -> dict:
+        entries: list[tuple[str, bytes]] = []
+        total = 0
+        limit = 4 * 1024 * 1024
+        try:
+            for item in files:
+                content = await item.read(team.settings.skills.max_file_bytes + 1)
+                if len(content) > team.settings.skills.max_file_bytes:
+                    raise TeamError("SKILL_FILE_LIMIT", "Skill 文件超过大小上限")
+                total += len(content)
+                if total > limit:
+                    raise TeamError("SKILL_FILE_LIMIT", "Skill 文件夹超过大小上限")
+                entries.append((item.filename or "", content))
+        finally:
+            for item in files:
+                await item.close()
+        try:
+            record = await team.assets.register_skill_files(user.name, entries)
+        except (OSError, SkillError) as exc:
+            raise TeamError("SKILL_INVALID", "Skill 文件夹或格式无效，请检查 SKILL.md") from exc
         await team.changed(user.name)
         return record.model_dump(exclude={"owner"})
 

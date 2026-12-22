@@ -254,6 +254,15 @@ class TraeCliAdapter(_HookAdapter):
     def config_layout(self) -> dict[str, str]:
         return {"hooks": "cli/hooks.json", "skills": "skills"}
 
+    def waiting_for(self, event_name: str, payload: dict[str, Any]) -> str | None:
+        if event_name == "Notification" and not payload.get("waiting_for"):
+            kind = str(payload.get("notification_type") or "").lower()
+            message = str(payload.get("message") or "").lower()
+            # 非交互 exec 结束后也会发 idle 通知；它不是请求用户输入，不能把 run 标成等待。
+            if "idle" in kind or "idle" in message:
+                return None
+        return super().waiting_for(event_name, payload)
+
 
 def adapter_for(engine: str) -> EngineAdapter:
     normalized = normalize_engine(engine)

@@ -5,7 +5,8 @@ import hashlib
 import json
 import os
 import shutil
-from pathlib import Path
+import tempfile
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -46,7 +47,12 @@ class TeamAssets:
         self._mutation = asyncio.Lock()
 
     def _snapshot_skill(
-        self, owner: str, source: Path, content: str | None = None
+        self,
+        owner: str,
+        source: Path,
+        content: str | None = None,
+        *,
+        source_label: str | None = None,
     ) -> dict[str, Any]:
         if source.is_symlink():
             raise TeamError("SKILL_PATH_DENIED", "Skill 目录不能是符号链接")
@@ -100,7 +106,7 @@ class TeamAssets:
             return {
                 "name": metadata.name,
                 "description": metadata.description,
-                "source": str(source),
+                "source": source_label or str(source),
                 "directory": str(target),
                 "content": (target / "SKILL.md").read_text(encoding="utf-8"),
                 "content_hash": content_hash,
@@ -112,6 +118,70 @@ class TeamAssets:
             # 仅清理本次尚未发布的目录；历史版本保留供在途任务使用。
             shutil.rmtree(target.parent)
             raise
+
+    @staticmethod
+    def _normalize_upload_files(
+        files: list[tuple[str, bytes]],
+    ) -> list[tuple[PurePosixPath, bytes]]:
+        normalized: list[tuple[PurePosixPath, bytes]] = []
+        for raw_name, content in files:
+            name = str(raw_name or "").replace("\\", "/")
+            if not name or "\x00" in name:
+                raise TeamError("SKILL_PATH_DENIED", "Skill 文件名无效")
+            path = PurePosixPath(name)
+            if path.is_absolute() or any(part in {"", ".", ".."} for part in path.parts):
+                raise TeamError("SKILL_PATH_DENIED", "Skill 文件路径无效")
+            if path.name == ".DS_Store" or "__MACOSX" in path.parts:
+                continue
+            if any(part in {".git", "node_modules", "__pycache__"} for part in path.parts):
+                continue
+            normalized.append((path, content))
+        if not normalized:
+            raise TeamError("SKILL_INVALID", "请选择包含 SKILL.md 的 Skill 文件夹")
+        # 浏览器选择文件夹时通常包含顶层目录名；所有文件共享同一顶层时剥离。
+        if all(len(path.parts) > 1 for path, _ in normalized):
+            roots = {path.parts[0] for path, _ in normalized}
+            if len(roots) == 1:
+                normalized = [
+                    (PurePosixPath(*path.parts[1:]), content) for path, content in normalized
+                ]
+        paths = [path for path, _ in normalized]
+        if len(set(paths)) != len(paths):
+            raise TeamError("SKILL_INVALID", "Skill 文件夹包含重复路径")
+        if PurePosixPath("SKILL.md") not in set(paths):
+            raise TeamError("SKILL_INVALID", "Skill 文件夹根目录必须包含 SKILL.md")
+        return normalized
+
+    def _snapshot_uploaded_skill(
+        self, owner: str, files: list[tuple[str, bytes]]
+    ) -> dict[str, Any]:
+        normalized = self._normalize_upload_files(files)
+        total = sum(len(content) for _, content in normalized)
+        if len(normalized) > 128 or total > 4 * 1024 * 1024:
+            raise TeamError("SKILL_FILE_LIMIT", "Skill 文件夹最多 128 个文件且不超过 4 MiB")
+        for relative, content in normalized:
+            if len(content) > self.settings.skills.max_file_bytes:
+                raise TeamError("SKILL_FILE_LIMIT", f"文件 {relative} 超过大小上限")
+        with tempfile.TemporaryDirectory(prefix="orbit-skill-upload-") as directory:
+            staging = Path(directory) / "upload"
+            staging.mkdir()
+            for relative, content in normalized:
+                destination = staging / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(content)
+            header = read_frontmatter(staging / "SKILL.md")
+            metadata = parse_metadata(header, "upload", strict_names=False)
+            named = Path(directory) / metadata.name
+            staging.rename(named)
+            return self._snapshot_skill(owner, named, source_label=f"upload:{metadata.name}")
+
+    async def register_skill_files(self, owner: str, files: list[tuple[str, bytes]]) -> AssetRecord:
+        async with self._mutation:
+            data = await asyncio.to_thread(self._snapshot_uploaded_skill, owner, files)
+            existing = await self.store.assets(owner, "skill")
+            if any(asset.data["name"] == data["name"] for asset in existing):
+                raise TeamError("SKILL_EXISTS", "已有同名 Skill，请编辑已有版本", 409)
+            return await self.store.save_asset(owner, "skill", data)
 
     async def register_skill(self, owner: str, path: str) -> AssetRecord:
         async with self._mutation:

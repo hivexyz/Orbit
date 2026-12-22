@@ -2321,6 +2321,47 @@ def test_trae_cli_instance_trace_and_delivery_flow(v2_settings: Settings, tmp_pa
                 component.close()
 
 
+def test_delete_installation_cleans_bindings_tokens_and_blocks_active_tasks(
+    v2_settings: Settings, tmp_path: Path
+):
+    from orbit.domain.team import TeamJob
+
+    with TestClient(create_app(v2_settings)) as client:
+        skill, agent = create_skill(client, tmp_path, "delete-inst-skill")
+        installation = create_installation(client, agent["id"], "delete-inst")
+        create_binding(client, installation["id"], skill["id"])
+        service = client.app.state.team
+        job, _ = client.portal.call(
+            service.store.create_job,
+            TeamJob(
+                owner="local",
+                agent_id=agent["id"],
+                agent_revision=agent["revision"],
+                request_id="delete-inst-active",
+                text="执行中",
+                executor="external",
+                installation_id=installation["id"],
+                status="queued",
+            ),
+        )
+        blocked = client.delete(f"/v1/personal/installations/{installation['id']}")
+        assert blocked.status_code == 409
+        assert blocked.json()["code"] == "INSTALLATION_BUSY"
+        client.portal.call(service.cancel, "local", job.id)
+        deleted = client.delete(f"/v1/personal/installations/{installation['id']}")
+        assert deleted.status_code == 200, deleted.text
+        assert deleted.json()["deleted"] is True
+        assert client.get("/v1/personal/installations").json()["installations"] == []
+        assert client.get(f"/v1/personal/installations/{installation['id']}").status_code == 404
+        assert (
+            client.get(
+                f"/v1/installations/{installation['id']}/probe", headers=installation["auth"]
+            ).status_code
+            == 401
+        )
+        assert client.get("/v1/personal/bindings").json()["bindings"] == []
+
+
 def _register_skill_only(client: TestClient, tmp_path: Path, name: str) -> dict[str, Any]:
     directory = tmp_path / name
     directory.mkdir()

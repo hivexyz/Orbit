@@ -848,6 +848,27 @@ def test_management_routes_persist_empty_bindings_and_reject_stale_edits(setting
             assert response.headers["content-type"].startswith("text/html")
 
 
+def test_skill_folder_upload_api_registers_skill(settings):
+    with TestClient(create_app(settings)) as client:
+        files = [
+            (
+                "files",
+                (
+                    "SKILL.md",
+                    b"---\nname: api-upload\ndescription: api upload\n---\nbody\n",
+                    "text/markdown",
+                ),
+            ),
+            ("files", ("scripts/run.py", b"print(1)\n", "text/x-python")),
+        ]
+        response = client.post("/v1/personal/skills/upload", files=files)
+        assert response.status_code == 201, response.text
+        data = response.json()["data"]
+        assert data["name"] == "api-upload"
+        assert data["source"] == "upload:api-upload"
+        assert "scripts/run.py" in data["resources"]
+
+
 def test_management_auth_and_cross_origin_changes_are_rejected(settings, monkeypatch):
     monkeypatch.setenv("TEAM_READER", "r" * 32)
     monkeypatch.setenv("TEAM_MANAGER", "m" * 32)

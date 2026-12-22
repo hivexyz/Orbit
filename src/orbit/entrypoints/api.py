@@ -60,6 +60,7 @@ def create_app(settings: Settings, *, service: TaskService | None = None) -> Fas
         timeout_seconds=settings.runtime.request_timeout_seconds,
         path_limits={
             "/import-skill": settings.learning.max_package_bytes * 2 + 65536,
+            "/skills/upload": settings.learning.max_package_bytes * 2 + 65536,
         },
     )
 
