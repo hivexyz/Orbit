@@ -1,7 +1,20 @@
+import MarkdownIt from "./vendor/markdown-it-15.2.1.min.mjs";
+
 const $ = (selector, root = document) => root.querySelector(selector);
 const esc = (value = "") => String(value).replace(/[&<>"']/g, c => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 })[c]);
+
+// 用户和助手的消息都不可信。禁用原始 HTML 和自动加载的远程图片。
+const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true });
+markdown.validateLink = href => /^(?:https?:\/\/|mailto:)/i.test(href);
+markdown.renderer.rules.image = (tokens, i) => esc(tokens[i].content || "图片");
+markdown.renderer.rules.link_open = (tokens, i, options, env, renderer) => {
+  tokens[i].attrSet("target", "_blank");
+  tokens[i].attrSet("rel", "noopener noreferrer");
+  return renderer.renderToken(tokens, i, options);
+};
+
 // 通过 HTTP 访问远程 Orbit 时不是安全上下文，crypto.randomUUID 不可用；回退到 getRandomValues。
 function requestId() {
   if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
@@ -153,9 +166,10 @@ function workbench() {
   const messages = roots.length ? roots.map(job => {
     const attention = state.tasks.filter(item => (item.root_id === job.id || item.id === job.id) && ["permission", "question", "approval"].includes(item.waiting_for) && !["completed", "cancelled", "failed"].includes(item.status));
     return `
-    <article class="message user"><div class="byline">你</div><div class="body">${esc(job.text)}</div></article>
+    <article class="message user"><div class="byline">你</div><div class="body markdown">${markdown.render(job.text)}</div></article>
     <article class="message assistant"><div class="byline"><span class="avatar">助</span>${esc(job.agent_name)} ${jobBadge(job)}</div>
-      <div class="body">${esc(job.output || job.error || jobProgressText(job) || (job.status === "queued" ? "已收到，正在安排。" : "正在处理，你可以继续发送其他需求。"))}</div>
+      ${job.output ? `<div class="body markdown">${markdown.render(job.output)}</div>`
+        : `<div class="body">${esc(job.error || jobProgressText(job) || (job.status === "queued" ? "已收到，正在安排。" : "正在处理，你可以继续发送其他需求。"))}</div>`}
       ${job.status === "waiting_permission" ? `<p><a href="/manage/agents?edit=${encodeURIComponent(job.agent_id)}" data-nav>查看并配置所需权限</a></p>` : ""}
       ${attention.map(item => `<div class="interaction"><p>${esc(item.agent_name)}${item.waiting_for === "permission" ? "需要你配置权限" : item.waiting_for === "approval" ? "有一项操作等待你确认" : "需要你补充信息"}，相关工作已暂停。</p><button data-action="task" data-id="${esc(item.id)}">查看并处理</button></div>`).join("")}
       <button class="quiet" data-action="task" data-id="${esc(job.id)}">查看过程</button>
@@ -171,8 +185,8 @@ function workbench() {
     <div class="workbench"><section class="conversation" aria-label="与个人助手对话">
       <div class="messages" id="messages">${messages}</div>
       <form class="composer" id="message-form"><label for="message" class="muted">交给个人助手</label>
-        <textarea id="message" name="text" placeholder="描述你想完成的事，也可以补充范围和交付要求…" required maxlength="16000">${esc(state.message)}</textarea>
-        <div class="composer-actions"><small>员工在后台执行，等待时仍可继续对话。</small><button class="primary" type="submit" ${state.sending ? "disabled" : ""}>${state.sending ? "正在发送" : "发送需求"}</button></div>
+        <textarea id="message" name="text" aria-describedby="message-hint" placeholder="描述你想完成的事，也可以补充范围和交付要求…" required maxlength="16000">${esc(state.message)}</textarea>
+        <div class="composer-actions"><small id="message-hint">Enter 发送，Shift + Enter 换行</small><button class="primary" type="submit">发送需求</button></div>
       </form></section>
       <aside class="task-rail"><h2>我的员工</h2><div class="team-people">${employees.map(agent => `<span class="person-tag"><span class="avatar">${esc(agent.data.name[0])}</span>${esc(agent.data.name)}</span>`).join("") || `<a href="/manage/agents" data-nav>配置员工</a>`}</div>
         <h2>后台工作 <small>${state.tasks.filter(job => !["completed", "failed", "cancelled"].includes(job.status)).length} 项进行中</small></h2>
@@ -466,13 +480,25 @@ function preview() {
   target.innerHTML = `<strong>当前能力范围</strong>${skills} 个 Skill，${tools} 个工具，可派单给 ${delegates} 位员工。未选中的能力不会出现在该 Agent 的目录中。
     ${added.length ? `<div>将新增：${esc(added.join('、'))}</div>` : ''}${removed.length ? `<div>将移除：${esc(removed.join('、'))}</div>` : ''}`;
 }
+function updateSendButton() {
+  const button = $("#message-form button[type=submit]");
+  if (!button) return;
+  button.disabled = state.sending || !state.message.trim();
+  button.textContent = state.sending ? "正在发送" : "发送需求";
+}
 function render() {
-  const previousScroll = $("#messages")?.scrollTop;
+  const messages = $("#messages");
+  const follow = !messages || messages.scrollHeight - messages.scrollTop - messages.clientHeight < 4;
+  const previousScroll = messages?.scrollTop;
+  const taskScroll = $(".task-list")?.scrollTop;
   const typing = document.activeElement?.id === "message";
   const selection = typing ? [$("#message").selectionStart, $("#message").selectionEnd] : null;
   $("#app").innerHTML = shell(section() === "workbench" ? workbench() : management());
   preview();
-  if ($("#messages")) $("#messages").scrollTop = previousScroll ?? $("#messages").scrollHeight;
+  updateSendButton();
+  const nextMessages = $("#messages");
+  if (nextMessages) nextMessages.scrollTop = follow ? nextMessages.scrollHeight : previousScroll;
+  if (taskScroll && $(".task-list")) $(".task-list").scrollTop = taskScroll;
   if (typing && $("#message")) {
     $("#message").focus({ preventScroll: true });
     $("#message").setSelectionRange(...selection);
@@ -589,9 +615,18 @@ async function showRun(id) {
 }
 function selectedSkillFromDom() { return state.selectedSkill; }
 
+document.addEventListener("keydown", event => {
+  if (event.target.id !== "message" || event.key !== "Enter" || event.defaultPrevented ||
+      event.isComposing || event.keyCode === 229 || event.shiftKey || event.ctrlKey ||
+      event.altKey || event.metaKey) return;
+  event.preventDefault();
+  if (!event.repeat && event.target.value.trim()) event.target.form.requestSubmit();
+});
 document.addEventListener("input", event => {
-  if (event.target.id === "message") state.message = event.target.value;
-  else if (event.target.closest(".editor")) { state.dirty = true; preview(); }
+  if (event.target.id === "message") {
+    state.message = event.target.value;
+    updateSendButton();
+  } else if (event.target.closest(".editor")) { state.dirty = true; preview(); }
 });
 document.addEventListener("change", event => {
   if (!event.target.matches('#installation-form select[name="agent_id"]')) return;
@@ -717,6 +752,7 @@ document.addEventListener("click", async event => {
 document.addEventListener("submit", async event => {
   event.preventDefault();
   const form = event.target, data = new FormData(form), button = event.submitter;
+  if (form.id === "message-form" && (state.sending || !data.get("text").trim())) return;
   if (button) button.disabled = true;
   try {
     if (form.id === "auth-form") {
@@ -724,9 +760,16 @@ document.addEventListener("submit", async event => {
       await connect(); $("#auth-dialog").close(); form.reset(); return;
     }
     if (form.id === "message-form") {
+      const text = data.get("text");
       state.sending = true;
-      await send("/messages", { text: data.get("text"), request_id: requestId() });
-      state.message = ""; state.sending = false; await refresh();
+      updateSendButton();
+      await send("/messages", { text, request_id: requestId() });
+      // 发送途中可能已开始录入下一条，且事件流可能先于请求返回刷新页面。
+      if (state.message === text) {
+        state.message = "";
+        if ($("#message")) $("#message").value = "";
+      }
+      await refresh();
       if ($("#messages")) $("#messages").scrollTop = $("#messages").scrollHeight;
       return;
     }
@@ -846,8 +889,13 @@ document.addEventListener("submit", async event => {
       const permissions = Object.fromEntries([...form.querySelectorAll("[data-tool]")].map(select => [select.dataset.tool, select.value]));
       await saved(await send(`/mcp/${asset.id}/tools`, { revision: asset.revision, permissions }, "PUT"), "工具权限已确认，可到 Agent 页面分配");
     }
-  } catch (error) { state.sending = false; notice(error.message, true); }
-  finally { if (button) button.disabled = false; }
+  } catch (error) { notice(error.message, true); }
+  finally {
+    if (form.id === "message-form") {
+      state.sending = false;
+      updateSendButton();
+    } else if (button) button.disabled = false;
+  }
 });
 window.addEventListener("popstate", () => { state.dirty = false; state.creating = false; state.selected = new URLSearchParams(location.search).get("edit"); render(); });
 
